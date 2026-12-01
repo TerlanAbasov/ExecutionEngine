@@ -11,9 +11,9 @@ spring:
     jackson:
         use-jackson2-defaults: true   # Jackson 3 (Boot 4); keep Boot 3's JSON behaviour for the API
     datasource:
-        url: jdbc:postgresql://127.0.0.1:5432/quant
-        username: ${QUANT_ENGINE_USER}
-        password: ${QUANT_ENGINE_PASSWORD}
+        url: jdbc:postgresql://127.0.0.1:5432/execution_engine
+        username: execution_engine #${EXECUTION_ENGINE_USER}
+        password: execution_engine_2027 #${EXECUTION_ENGINE_PASSWORD}
         hikari:
             maximum-pool-size: 20
             minimum-idle: 5
@@ -24,10 +24,11 @@ spring:
             ddl-auto: validate
         properties:
             hibernate:
-                default_schema: engine
+                default_schema: execution_engine
     liquibase:
         enabled: true
         change-log: classpath:/changelog/master.yaml
+        default-schema: execution_engine
 
 application:
     client:
