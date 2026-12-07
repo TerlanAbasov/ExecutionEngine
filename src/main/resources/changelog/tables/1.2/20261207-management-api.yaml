@@ -1,0 +1,144 @@
+databaseChangeLog:
+    -   changeSet:
+            id: 20261207-order-created-by
+            author: Tarlan Abasov
+            comment: >
+                Who placed each order: a username (EngineUI), decision-engine[/user] (auto-trading), tradingview
+                (webhook alerts), telegram, or system (kill switch). Manual position closes have no strategy, so
+                strategy_id becomes optional.
+            changes:
+                -   addColumn:
+                        tableName: order
+                        columns:
+                            -   column:
+                                    name: created_by
+                                    type: VARCHAR(64)
+                -   dropNotNullConstraint:
+                        tableName: order
+                        columnName: strategy_id
+                        columnDataType: INT
+    -   changeSet:
+            id: 20261207-strategy-status
+            author: Tarlan Abasov
+            comment: ACTIVE strategies trade; STOPPED ones refuse new entries; DELETED ones are hidden and refuse everything.
+            changes:
+                -   addColumn:
+                        tableName: strategy
+                        columns:
+                            -   column:
+                                    name: status
+                                    type: VARCHAR(20)
+                                    defaultValue: ACTIVE
+                                    constraints:
+                                        nullable: false
+    -   changeSet:
+            id: 20261207-create-kill-switch-table
+            author: Tarlan Abasov
+            comment: >
+                Replaces the never-applied 1.0 kill_switch changeset. One row per scope target (GLOBAL, a strategy
+                name, or a symbol). While is_active, new orders in that scope are refused; activating can also cancel
+                open orders and close positions (trigger_action). The limits trip the switch automatically.
+            changes:
+                -   createTable:
+                        tableName: kill_switch
+                        columns:
+                            -   column:
+                                    name: id
+                                    type: INT
+                                    autoIncrement: true
+                                    constraints:
+                                        primaryKey: true
+                                        nullable: false
+                            -   column:
+                                    name: scope
+                                    type: VARCHAR(20)
+                                    constraints:
+                                        nullable: false
+                            -   column:
+                                    name: scope_value
+                                    type: VARCHAR(200)
+                            -   column:
+                                    name: is_active
+                                    type: BOOLEAN
+                                    defaultValueBoolean: false
+                                    constraints:
+                                        nullable: false
+                            -   column:
+                                    name: reason
+                                    type: VARCHAR(30)
+                            -   column:
+                                    name: reason_detail
+                                    type: VARCHAR(500)
+                            -   column:
+                                    name: trigger_action
+                                    type: VARCHAR(30)
+                                    defaultValue: BLOCK_NEW_ORDERS
+                                    constraints:
+                                        nullable: false
+                            -   column:
+                                    name: max_daily_loss
+                                    type: NUMERIC(15,2)
+                            -   column:
+                                    name: max_order_count
+                                    type: INT
+                            -   column:
+                                    name: max_error_count
+                                    type: INT
+                            -   column:
+                                    name: order_window_minutes
+                                    type: INT
+                            -   column:
+                                    name: scheduled_start
+                                    type: TIME
+                            -   column:
+                                    name: scheduled_end
+                                    type: TIME
+                            -   column:
+                                    name: activated_at
+                                    type: TIMESTAMP
+                            -   column:
+                                    name: activated_by
+                                    type: VARCHAR(64)
+                            -   column:
+                                    name: deactivated_at
+                                    type: TIMESTAMP
+                            -   column:
+                                    name: deactivated_by
+                                    type: VARCHAR(64)
+                            -   column:
+                                    name: created_at
+                                    type: TIMESTAMP
+                                    constraints:
+                                        nullable: false
+                            -   column:
+                                    name: updated_at
+                                    type: TIMESTAMP
+                                    constraints:
+                                        nullable: false
+                -   createIndex:
+                        indexName: idx_kill_switch_scope
+                        tableName: kill_switch
+                        columns:
+                            -   column:
+                                    name: scope
+                            -   column:
+                                    name: scope_value
+    -   changeSet:
+            id: 20261207-management-indexes
+            author: Tarlan Abasov
+            comment: Paging and filtering for the EngineUI lists.
+            changes:
+                -   createIndex:
+                        indexName: idx_execution_created_at
+                        tableName: execution
+                        columns:
+                            -   column:
+                                    name: created_at
+                -   createIndex:
+                        indexName: idx_alert_state_generated_time
+                        tableName: alert
+                        columns:
+                            -   column:
+                                    name: state
+                            -   column:
+                                    name: generated_time

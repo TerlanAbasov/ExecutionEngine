@@ -5,6 +5,7 @@ import com.ib.client.Types.Action;
 import com.ib.client.Types.TimeInForce;
 import com.quant.finance.execution.enums.BotCommand;
 import java.math.BigDecimal;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -31,6 +32,9 @@ public class TradeCommandDto {
   private BigDecimal high;
   private Long chatId;
   private String rawText;
+  /** Who sent the command; set by the engine (controller / Telegram handler), never read from the request. */
+  @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+  private String requestedBy;
 
   public TradeCommandDto(BotCommand command, Long chatId, String rawText) {
     this.command = command;

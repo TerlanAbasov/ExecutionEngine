@@ -53,9 +53,8 @@ public class StartupRunner implements CommandLineRunner {
     log.info("\uD83D\uDCE9 '{}' command received from chatId={}", text, chatId);
 
     TradeCommandDto cmd = commandParser.parse(text, chatId);
-    String response = commandDispatcher.dispatch(cmd);
-
-    log.info(response);
+    cmd.setRequestedBy("telegram:" + chatId);
+    log.info("{}", commandDispatcher.dispatch(cmd));
   }
 
   private void simulateExecution() throws InterruptedException {

@@ -6,6 +6,9 @@ import static com.ib.client.Util.decimalToStringNoZero;
 import com.ib.client.Contract;
 import com.ib.client.Decimal;
 import com.quant.finance.execution.client.IBClient;
+import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -14,7 +17,28 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 @Slf4j
 public class AccountService {
+
+  /** One account figure as IB last reported it. */
+  public record AccountValue(String value, String currency, Instant updatedAt) {
+  }
+
+  /** Latest account-summary values by tag (NetLiquidation, BuyingPower, ...), filled while the summary runs. */
+  private final Map<String, AccountValue> summary = new ConcurrentHashMap<>();
+  private volatile String summaryAccount;
   private final NotificationService notificationService;
+
+  public void onAccountSummary(String account, String tag, String value, String currency) {
+    summaryAccount = account;
+    summary.put(tag, new AccountValue(value, currency, Instant.now()));
+  }
+
+  public Map<String, AccountValue> getSummary() {
+    return Map.copyOf(summary);
+  }
+
+  public String getSummaryAccount() {
+    return summaryAccount;
+  }
 
   public void updateAccountValue(String key, String value, String currency, String accountName) {
     try {

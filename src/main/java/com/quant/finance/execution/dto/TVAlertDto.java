@@ -1,6 +1,8 @@
 package com.quant.finance.execution.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
+import lombok.ToString;
 
 @Data
 public class TVAlertDto {
@@ -24,4 +26,8 @@ public class TVAlertDto {
   private String base;
   private String plot0;
   private String plot1;
+  /** The webhook's shared secret. Read from the request but never written out (stored JSON, Telegram) or logged. */
+  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+  @ToString.Exclude
+  private String secret;
 }

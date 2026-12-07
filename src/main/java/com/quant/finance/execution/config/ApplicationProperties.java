@@ -13,6 +13,49 @@ public class ApplicationProperties {
   private final Client client = new Client();
   private final Account account = new Account();
   private final Params params = new Params();
+  private final Security security = new Security();
+  private final Engine engine = new Engine();
+
+  /**
+   * API security. Users log in through DecisionEngine, which signs HS256 tokens with the same secret; this app
+   * checks those tokens and looks every user up in DecisionEngine's app_user table (enabled flag and role).
+   */
+  @Getter
+  @Setter
+  public static class Security {
+    /** Must equal DecisionEngine's application.security.jwt-secret (>= 32 bytes). */
+    private String jwtSecret;
+    /** The "iss" claim DecisionEngine writes into its tokens. */
+    private String issuer = "decision-engine";
+    /** Subject of DecisionEngine's own service tokens (auto-trading calls, no user behind them). */
+    private String serviceSubject = "decision-engine";
+    /** Shared secret TradingView must send in the alert body ("secret") or as ?token=. Blank leaves the hook open. */
+    private String webhookSecret;
+    /** How long a looked-up user (role, enabled) is cached before app_user is read again. */
+    private long userCacheSeconds = 30;
+    private final UserStore userStore = new UserStore();
+
+    /**
+     * Where DecisionEngine's app_user table lives. With a blank url the app's own datasource is used
+     * (prod: both apps share one database); otherwise a small separate read-only pool is opened.
+     */
+    @Getter
+    @Setter
+    public static class UserStore {
+      private String url;
+      private String username;
+      private String password;
+      /** Schema holding app_user, e.g. public or engine. */
+      private String schema = "public";
+    }
+  }
+
+  @Getter
+  @Setter
+  public static class Engine {
+    /** systemd unit restarted/stopped/started by the engine commands. */
+    private String serviceName = "execution-engine";
+  }
 
   @Getter
   @Setter

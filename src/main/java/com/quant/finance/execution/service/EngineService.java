@@ -1,89 +1,85 @@
 package com.quant.finance.execution.service;
 
+import com.quant.finance.execution.config.ApplicationProperties;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.time.Instant;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.jetbrains.annotations.NotNull;
+import org.slf4j.MDC;
+import org.springframework.stereotype.Service;
 
+/**
+ * Restarts, stops and starts this app's systemd unit (application.engine.service-name, default execution-engine).
+ * Needs a sudoers rule allowing "systemctl restart|stop|start &lt;unit&gt;" for the service user. Each call runs in the
+ * background: restart and stop end this process, so the caller is answered before systemctl runs.
+ */
 @Slf4j
+@Service
+@RequiredArgsConstructor
 public class EngineService {
-  public static void restartEngine() {
-    try {
-      ProcessBuilder pb = new ProcessBuilder(
-          "sudo", "systemctl", "restart", "execution-engine"
-      );
 
-      Process process = getProcess(pb);
+  private final ApplicationProperties properties;
+  private final Instant startedAt = Instant.now();
 
-      int exitCode = process.waitFor();
-
-      if (exitCode == 0) {
-        System.out.println("✅ ExecutionEngine restarted successfully");
-      } else {
-        System.out.println("❌ Restart failed. Exit code: " + exitCode);
-      }
-
-    } catch (Exception e) {
-      log.error(e.getMessage(), e);
-    }
+  public Instant getStartedAt() {
+    return startedAt;
   }
 
-  public static void stopEngine() {
-    try {
-      ProcessBuilder pb = new ProcessBuilder(
-          "sudo", "systemctl", "stop", "engine"
-      );
-
-      Process process = getProcess(pb);
-
-      int exitCode = process.waitFor();
-
-      if (exitCode == 0) {
-        log.info("✅ ExecutionEnginestopped successfully");
-      } else {
-        log.info("❌ Stop failed. Exit code: {}", exitCode);
-      }
-
-    } catch (Exception e) {
-      log.error(e.getMessage(), e);
-    }
+  public String getServiceName() {
+    return properties.getEngine().getServiceName();
   }
 
-  public static void startEngine() {
-    try {
-      ProcessBuilder pb = new ProcessBuilder(
-          "sudo", "systemctl", "start", "engine"
-      );
-
-      Process process = getProcess(pb);
-
-      int exitCode = process.waitFor();
-
-      if (exitCode == 0) {
-        log.info("✅ ExecutionEnginestarted successfully");
-      } else {
-        log.info("❌ Start failed. Exit code: {}", exitCode);
-      }
-
-    } catch (Exception e) {
-      log.error(e.getMessage(), e);
-    }
+  public void restartEngine() {
+    systemctl("restart");
   }
 
-  @NotNull
-  private static Process getProcess(ProcessBuilder pb) throws IOException {
-    pb.redirectErrorStream(true);
-    Process process = pb.start();
+  public void stopEngine() {
+    systemctl("stop");
+  }
 
-    // Read output (optional but useful for logs)
-    try (java.io.BufferedReader reader =
-             new java.io.BufferedReader(
-                 new java.io.InputStreamReader(process.getInputStream()))) {
+  public void startEngine() {
+    systemctl("start");
+  }
 
-      String line;
-      while ((line = reader.readLine()) != null) {
-        log.info("[SYSTEMCTL] {}", line);
+  private void systemctl(String action) {
+    String unit = getServiceName();
+    Map<String, String> logContext = MDC.getCopyOfContextMap();
+    Thread worker = new Thread(() -> {
+      if (logContext != null) {
+        MDC.setContextMap(logContext);
       }
+      run(action, unit);
+    }, "systemctl-" + action);
+    worker.setDaemon(false);
+    worker.start();
+  }
+
+  private void run(String action, String unit) {
+    try {
+      // give the HTTP/Telegram reply a moment to go out before systemd stops this process
+      Thread.sleep(1000);
+      ProcessBuilder pb = new ProcessBuilder("sudo", "systemctl", action, unit);
+      pb.redirectErrorStream(true);
+      Process process = pb.start();
+      try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+        String line;
+        while ((line = reader.readLine()) != null) {
+          log.info("[SYSTEMCTL] {}", line);
+        }
+      }
+      int exitCode = process.waitFor();
+      if (exitCode == 0) {
+        log.info("✅ systemctl {} {} succeeded", action, unit);
+      } else {
+        log.error("❌ systemctl {} {} failed. Exit code: {}", action, unit, exitCode);
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (IOException e) {
+      log.error("systemctl {} {} could not run", action, unit, e);
     }
-    return process;
   }
 }

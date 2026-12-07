@@ -46,7 +46,7 @@ public class OrderEntity {
   private Integer brokerOrderId;
 
   @ManyToOne(fetch = FetchType.LAZY)
-  @JoinColumn(name = "strategy_id", nullable = false,
+  @JoinColumn(name = "strategy_id",
       foreignKey = @ForeignKey(name = "fk_order_strategy"))
   private StrategyEntity strategy;
 
@@ -87,6 +87,10 @@ public class OrderEntity {
   /** Trace id of the command or alert that placed this order, so IB's later callbacks can log under it. */
   @Column(length = 32)
   private String traceId;
+
+  /** Who placed the order: a username, decision-engine[/user], tradingview, telegram or system. */
+  @Column(length = 64)
+  private String createdBy;
 
   @OneToMany(mappedBy = "order", cascade = {CascadeType.PERSIST, CascadeType.MERGE},
       fetch = FetchType.LAZY)

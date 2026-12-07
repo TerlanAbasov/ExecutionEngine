@@ -4,6 +4,7 @@ import static jakarta.persistence.EnumType.STRING;
 
 import com.ib.client.OrderType;
 import com.quant.finance.execution.enums.PositionType;
+import com.quant.finance.execution.enums.StrategyStatus;
 import com.quant.finance.execution.enums.StrategyType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -57,8 +58,11 @@ public class StrategyEntity {
   private Integer takeProfitPercentage;
   @Column(nullable = false)
   private Integer stopLossPercentage;
-  //@Column(nullable = false)
-  //private boolean enabled;
+  /** Only ACTIVE strategies open positions; STOPPED ones may still close them; DELETED ones do nothing. */
+  @Enumerated(STRING)
+  @Column(nullable = false, length = 20)
+  @Builder.Default
+  private StrategyStatus status = StrategyStatus.ACTIVE;
   @Column(length = 500)
   private String description;
   @CreationTimestamp

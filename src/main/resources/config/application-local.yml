@@ -31,6 +31,14 @@ spring:
         default-schema: execution_engine
 
 application:
+    security:
+        jwt-secret: 'local-dev-only-jwt-secret-change-me-0123456789'   # same value as DecisionEngine's application.security.jwt-secret
+        webhook-secret: 'local-dev-webhook-secret'                     # TradingView sends it as "secret" in the alert JSON (or ?token=)
+        user-store:                                                    # DecisionEngine's app_user table (separate local database)
+            url: jdbc:postgresql://127.0.0.1:5432/decision_engine
+            username: decision_engine
+            password: decision_engine_2027
+            schema: public
     client:
         route:
             url: 'https://vmi3117463.contaboserver.net/webhook/algo-trade'

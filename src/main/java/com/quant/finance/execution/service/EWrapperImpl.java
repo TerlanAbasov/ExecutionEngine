@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.quant.finance.execution.security.UserLoggingFilter;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 
@@ -85,7 +86,7 @@ public class EWrapperImpl implements EWrapper {
   public void orderStatus(int orderId, String status, Decimal filled, Decimal remaining,
                           double avgFillPrice, long l, int i1, double v1, int i2, String s1,
                           double v2) {
-    try (MDC.MDCCloseable trace = orderTrace(orderId)) {
+    try (TraceScope trace = orderTrace(orderId)) {
       orderService.orderStatus(orderId, status, filled, remaining, avgFillPrice, l, i1, v1, i2, s1,
           v2);
     }
@@ -93,7 +94,7 @@ public class EWrapperImpl implements EWrapper {
 
   @Override
   public void openOrder(int i, Contract contract, Order order, OrderState orderState) {
-    try (MDC.MDCCloseable trace = orderTrace(order.orderId())) {
+    try (TraceScope trace = orderTrace(order.orderId())) {
       log.info("OPEN ORDER. orderId={}, status={}", order.orderId(), orderState.status());
     }
   }
@@ -150,7 +151,7 @@ public class EWrapperImpl implements EWrapper {
 
   @Override
   public void execDetails(int id, Contract contract, Execution execution) {
-    try (MDC.MDCCloseable trace = orderTrace(execution.orderId())) {
+    try (TraceScope trace = orderTrace(execution.orderId())) {
       executionService.execDetails(id, contract, execution);
     }
   }
@@ -247,7 +248,8 @@ public class EWrapperImpl implements EWrapper {
   }
 
   @Override
-  public void accountSummary(int i, String s, String s1, String s2, String s3) {
+  public void accountSummary(int requestId, String account, String tag, String value, String currency) {
+    accountService.onAccountSummary(account, tag, value, currency);
   }
 
   @Override
@@ -288,17 +290,31 @@ public class EWrapperImpl implements EWrapper {
 
   @Override
   public void error(int i, long l, int i1, String s, String s1) {
-    try (MDC.MDCCloseable trace = orderTrace(i)) {
+    try (TraceScope trace = orderTrace(i)) {
       ibErrorHandler.handleError(i, l, i1, s, s1);
     }
   }
 
-  /** The trace id of the command that placed this order, as log context, so IB's callbacks log under it. */
-  private MDC.MDCCloseable orderTrace(int brokerOrderId) {
-    String traceId = brokerOrderId > 0
-        ? orderService.findTraceIdByBrokerOrderId(brokerOrderId).orElse("")
-        : "";
-    return MDC.putCloseable("traceId", traceId);
+  /** Log context for an IB callback; closing it removes what it put. */
+  private interface TraceScope extends AutoCloseable {
+    @Override
+    void close();
+  }
+
+  /**
+   * The trace id and user of the command that placed this order, as log context, so IB's callbacks log under the
+   * same trace and show who placed the order.
+   */
+  private TraceScope orderTrace(int brokerOrderId) {
+    OrderService.TraceContext context = brokerOrderId > 0
+        ? orderService.findTraceContext(brokerOrderId)
+        : OrderService.TraceContext.NONE;
+    MDC.put("traceId", context.traceId());
+    MDC.put(UserLoggingFilter.MDC_KEY, context.user());
+    return () -> {
+      MDC.remove("traceId");
+      MDC.remove(UserLoggingFilter.MDC_KEY);
+    };
   }
 
   @Override

@@ -3,7 +3,10 @@ package com.quant.finance.execution.service;
 import com.quant.finance.execution.command.CommandDispatcher;
 import com.quant.finance.execution.command.CommandParser;
 import com.quant.finance.execution.config.ApplicationProperties;
+import com.quant.finance.execution.dto.CommandResult;
 import com.quant.finance.execution.dto.TradeCommandDto;
+import com.quant.finance.execution.security.UserLoggingFilter;
+import org.slf4j.MDC;
 import com.quant.finance.execution.enums.BotCommand;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -57,13 +60,23 @@ public class TelegramBotHandler
     String text = update.getMessage().getText();
     log.info("\uD83D\uDCE9 '{}' command text received from chatId={}", text, chatId);
 
-    TradeCommandDto cmd = commandParser.parse(text, chatId);
+    String allowedChatId = properties.getClient().getTelegram().getChatId();
+    if (allowedChatId == null || !allowedChatId.equals(String.valueOf(chatId))) {
+      log.warn("AUDIT user=telegram:{} refused: not the configured chat. text='{}'", chatId, text);
+      return;
+    }
 
-    if (cmd.getCommand() != BotCommand.UNKNOWN) {
-      String response = commandDispatcher.dispatch(cmd);
-      log.info(response);
-    } else {
-      log.error(cmd.toString());
+    String user = "telegram:" + chatId;
+    try (MDC.MDCCloseable ignored = MDC.putCloseable(UserLoggingFilter.MDC_KEY, user)) {
+      TradeCommandDto cmd = commandParser.parse(text, chatId);
+      cmd.setRequestedBy(user);
+
+      if (cmd.getCommand() != BotCommand.UNKNOWN) {
+        CommandResult result = commandDispatcher.dispatch(cmd);
+        log.info("AUDIT user={} command={} -> {}: {}", user, cmd.getCommand(), result.status(), result.message());
+      } else {
+        log.error(cmd.toString());
+      }
     }
   }
 }

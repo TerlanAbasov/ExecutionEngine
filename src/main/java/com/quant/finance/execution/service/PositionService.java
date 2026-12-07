@@ -54,6 +54,13 @@ public class PositionService {
     return positionMap.get(properties.getAccount().getId() + ":" + symbol);
   }
 
+  /** The open positions as last reported by IB, with the PnL figures from the latest per-position PnL answers. */
+  public List<Position> getAll() {
+    synchronized (positionMap) {
+      return List.copyOf(positionMap.values());
+    }
+  }
+
   /**
    * called by api or webhook to syncronize positions
    */
