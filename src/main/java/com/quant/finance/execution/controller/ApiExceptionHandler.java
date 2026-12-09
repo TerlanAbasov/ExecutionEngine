@@ -1,5 +1,6 @@
 package com.quant.finance.execution.controller;
 
+import com.quant.finance.execution.service.ManualOrderService;
 import com.quant.finance.execution.service.PositionCloseService;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -25,6 +26,11 @@ public class ApiExceptionHandler {
 
   @ExceptionHandler(PositionCloseService.CloseRefusedException.class)
   public ResponseEntity<Map<String, String>> closeRefused(PositionCloseService.CloseRefusedException e) {
+    return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(Map.of("message", e.getMessage()));
+  }
+
+  @ExceptionHandler(ManualOrderService.OrderRefusedException.class)
+  public ResponseEntity<Map<String, String>> orderRefused(ManualOrderService.OrderRefusedException e) {
     return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(Map.of("message", e.getMessage()));
   }
 
