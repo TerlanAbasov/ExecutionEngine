@@ -14,6 +14,7 @@ import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -197,7 +198,7 @@ public class KillSwitchService {
   private void ensureUnique(KillSwitchScope scope, String scopeValue, Integer ownId) {
     boolean taken = repository.findAll().stream()
         .anyMatch(k -> !Objects.equals(k.getId(), ownId) && k.getScope() == scope
-            && StringUtils.equalsIgnoreCase(k.getScopeValue(), scopeValue));
+            && Strings.CI.equals(k.getScopeValue(), scopeValue));
     if (taken) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "A kill switch for " + scope
           + (scopeValue != null ? " " + scopeValue : "") + " already exists");
