@@ -17,3 +17,5 @@ databaseChangeLog:
             file: changelog/indexes/1.0/20260220-create-execution-table-indexes.yaml
     -   include:
             file: changelog/tables/1.1/20261102-add-order-trace-id.yaml
+    -   include:
+            file: changelog/tables/1.2/20261207-management-api.yaml

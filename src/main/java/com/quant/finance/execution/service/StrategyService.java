@@ -6,6 +6,7 @@ import com.quant.finance.execution.entity.AlertEntity;
 import com.quant.finance.execution.entity.StrategyEntity;
 import com.quant.finance.execution.enums.AlertState;
 import com.quant.finance.execution.enums.PositionType;
+import com.quant.finance.execution.enums.StrategyStatus;
 import com.quant.finance.execution.model.Position;
 import com.quant.finance.execution.repository.StrategyRepository;
 import com.quant.finance.execution.util.EngineUtil;
@@ -31,16 +32,16 @@ public class StrategyService {
   private final AlertService alertService;
   private final ContractService contractService;
   private final TradeService tradeService;
+  private final KillSwitchGuard killSwitchGuard;
 
   public void executeStrategy(AlertEntity alert) {
     try {
-      Optional<StrategyEntity> optionalStrategy =
-          checkStrategy(alert.getStrategy(), alert.getHigh());
-      if (optionalStrategy.isEmpty()) {
-        alertService.updateStateAndDescription(
-            alert, AlertState.FAILED, "Strategy not found.");
+      StrategyCheck check = checkStrategy(alert.getStrategy(), alert.getHigh());
+      if (check.isRefused()) {
+        alertService.updateStateAndDescription(alert, AlertState.FAILED, check.refusal());
         return;
       }
+      Optional<StrategyEntity> optionalStrategy = Optional.of(check.strategy());
 
       String symbol = alert.getSymbol();
       if (alert.getAssetClass().equals("CRYPTO")) {
@@ -54,6 +55,13 @@ public class StrategyService {
       if (!checkIfQuantityExecutable(alert, optionalStrategy.get(), position)) {
         alertService.updateStateAndDescription(alert, AlertState.PROCESSED,
             "Quantity check is false.");
+        return;
+      }
+
+      Optional<String> blocked = tradingRefusal(optionalStrategy.get(), symbol, alert.getAction(), position);
+      if (blocked.isPresent()) {
+        alertService.updateStateAndDescription(alert, AlertState.PROCESSED, "Refused: " + blocked.get());
+        notificationService.notify("Alert refused: " + blocked.get());
         return;
       }
 
@@ -87,13 +95,11 @@ public class StrategyService {
    */
   public Optional<String> executeStrategy(TradeCommandDto tradeCommandDto) {
     try {
-      Optional<StrategyEntity> optionalStrategy =
-          checkStrategy(tradeCommandDto.getStrategy(), tradeCommandDto.getHigh());
-      if (optionalStrategy.isEmpty()) {
-        log.error("Strategy not found: {}", tradeCommandDto.getStrategy());
-        return Optional.of("Strategy '" + tradeCommandDto.getStrategy()
-            + "' was not found or its max position amount is below the price");
+      StrategyCheck check = checkStrategy(tradeCommandDto.getStrategy(), tradeCommandDto.getHigh());
+      if (check.isRefused()) {
+        return Optional.of(check.refusal());
       }
+      Optional<StrategyEntity> optionalStrategy = Optional.of(check.strategy());
 
       String symbol = tradeCommandDto.getIdentifier();
       Position position = positionService.getPositionBySymbol(symbol);
@@ -104,6 +110,13 @@ public class StrategyService {
         log.error("Quantity check is false for {}", tradeCommandDto);
         return Optional.of("Quantity check failed: " + tradeCommandDto.getAction() + " " + symbol
             + " is not allowed with the current position");
+      }
+
+      Optional<String> blocked =
+          tradingRefusal(optionalStrategy.get(), symbol, tradeCommandDto.getAction(), position);
+      if (blocked.isPresent()) {
+        log.warn("Command refused: {}", blocked.get());
+        return blocked;
       }
 
       ContextSnapshot trace = CONTEXT_SNAPSHOTS.captureAll();
@@ -191,24 +204,52 @@ public class StrategyService {
     };
   }
 
-  public Optional<StrategyEntity> checkStrategy(String strategyName, BigDecimal barHighValue) {
+  /** The strategy a trade should use, or why it can't be used. */
+  public record StrategyCheck(StrategyEntity strategy, String refusal) {
+    public boolean isRefused() {
+      return refusal != null;
+    }
+  }
+
+  public StrategyCheck checkStrategy(String strategyName, BigDecimal barHighValue) {
     Optional<StrategyEntity> optionalStrategy = repository.findByName(strategyName);
 
-    if (optionalStrategy.isEmpty()) {
-      String mesage = String.format("Strategy: '%s' not found", strategyName);
-      log.error(mesage);
-      notificationService.notify(mesage);
-      return Optional.empty();
+    if (optionalStrategy.isEmpty() || optionalStrategy.get().getStatus() == StrategyStatus.DELETED) {
+      String message = String.format("Strategy '%s' not found", strategyName);
+      log.error(message);
+      notificationService.notify(message);
+      return new StrategyCheck(null, message);
     }
 
     StrategyEntity strategyEntity = optionalStrategy.get();
+    if (barHighValue == null) {
+      String message = String.format("Strategy '%s': the bar high price is required to size the order",
+          strategyName);
+      log.error(message);
+      return new StrategyCheck(null, message);
+    }
     if (strategyEntity.getMaxPositionAmount().compareTo(barHighValue) < 0) {
-      log.error("Strategy: '{}'. MaxPositionAmount'{}' is less than price .", strategyName,
-          strategyEntity.getMaxPositionAmount());
-
-      return Optional.empty();
+      String message = String.format("Strategy '%s': max position amount %s is below the price %s",
+          strategyName, strategyEntity.getMaxPositionAmount(), barHighValue);
+      log.error(message);
+      return new StrategyCheck(null, message);
     }
 
-    return optionalStrategy;
+    return new StrategyCheck(strategyEntity, null);
+  }
+
+  /**
+   * Why a trade that passed the position rules may still not go out: the strategy is stopped (it may only close
+   * positions) or a kill switch covers the strategy or the symbol.
+   */
+  private Optional<String> tradingRefusal(StrategyEntity strategy, String symbol, Action action,
+                                          Position position) {
+    double existingQuantity = position != null ? position.getQuantity() : 0d;
+    boolean closes = (Action.SELL.equals(action) && existingQuantity > 0)
+        || (Action.BUY.equals(action) && existingQuantity < 0);
+    if (strategy.getStatus() == StrategyStatus.STOPPED && !closes) {
+      return Optional.of("Strategy '" + strategy.getName() + "' is stopped; it may only close positions");
+    }
+    return killSwitchGuard.blockingReason(strategy.getName(), symbol);
   }
 }

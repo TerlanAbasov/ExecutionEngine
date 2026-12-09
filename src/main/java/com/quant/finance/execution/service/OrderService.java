@@ -24,7 +24,9 @@ import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import org.springframework.context.ApplicationEventPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,10 +38,14 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Slf4j
 public class OrderService {
+  /** created_by of orders placed from TradingView alerts. */
+  public static final String ALERT_PLACER = "tradingview";
+
   private final OrderRepository repository;
   private final NotificationService notificationService;
   private final PositionService positionService;
   private final Tracer tracer;
+  private final ApplicationEventPublisher eventPublisher;
   @Lazy
   @Autowired
   private IBClient ibClient;
@@ -57,9 +63,16 @@ public class OrderService {
     return repository.findByBrokerOrderId(brokerOrderId);
   }
 
+  /** Trace id and placer of an order, for logging IB callbacks under them. */
+  public record TraceContext(String traceId, String user) {
+    public static final TraceContext NONE = new TraceContext("", "");
+  }
+
   @Transactional(readOnly = true)
-  public Optional<String> findTraceIdByBrokerOrderId(int brokerOrderId) {
-    return repository.findByBrokerOrderId(brokerOrderId).map(OrderEntity::getTraceId);
+  public TraceContext findTraceContext(int brokerOrderId) {
+    return repository.findByBrokerOrderId(brokerOrderId)
+        .map(o -> new TraceContext(Objects.toString(o.getTraceId(), ""), Objects.toString(o.getCreatedBy(), "")))
+        .orElse(TraceContext.NONE);
   }
 
   @Transactional(readOnly = true)
@@ -100,6 +113,7 @@ public class OrderService {
         .action(alert.getAction())
         .status(ApiPending)
         .traceId(currentTraceId())
+        .createdBy(ALERT_PLACER)
         .build();
 
     order.setAlert(alert);
@@ -142,6 +156,7 @@ public class OrderService {
         .action(tradeCommandDto.getAction())
         .status(ApiPending)
         .traceId(currentTraceId())
+        .createdBy(tradeCommandDto.getRequestedBy())
         .build();
 
     order.setAlert(null);
@@ -186,6 +201,7 @@ public class OrderService {
         .orderType(orderType)
         .parentOrderId(parentOrder.getBrokerOrderId())
         .traceId(parentOrder.getTraceId())
+        .createdBy(parentOrder.getCreatedBy())
         .build();
 
     if (orderType == OrderType.LMT) {
@@ -195,6 +211,29 @@ public class OrderService {
     }
 
     return repository.save(orderEntity);
+  }
+
+  /**
+   * A market order closing a whole position, attributed to the strategy of the symbol's latest order when there is
+   * one. Not a bracket: no take-profit or stop-loss.
+   */
+  @Transactional
+  public OrderEntity buildAndSaveCloseOrder(Position position, Action action, String requestedBy) {
+    OrderEntity order = OrderEntity.builder()
+        .brokerOrderId(IBClient.getNextOrderId())
+        .strategy(repository.findFirstBySymbolAndStrategyIsNotNullOrderByCreatedAtDesc(position.getSymbol())
+            .map(OrderEntity::getStrategy)
+            .orElse(null))
+        .symbol(position.getSymbol())
+        .contractId(position.getContractId())
+        .action(action)
+        .status(ApiPending)
+        .orderType(OrderType.MKT)
+        .quantity(Math.abs(position.getQuantity()))
+        .traceId(currentTraceId())
+        .createdBy(requestedBy)
+        .build();
+    return repository.save(order);
   }
 
   private String currentTraceId() {
@@ -318,6 +357,8 @@ public class OrderService {
         orderEntity.setStatus(OrderStatus.get(status));
         setDateTimes(orderEntity, status);
         repository.save(orderEntity);
+        eventPublisher.publishEvent(new OrderUpdatedEvent(orderEntity.getId(), orderEntity.getBrokerOrderId(),
+            orderEntity.getSymbol(), orderEntity.getStatus().name()));
         cryptoTradeExecutor.onOrderFilled(orderEntity);
       } else {
         String errorMessage = String.format("Order not found with id=%d", orderId);
@@ -364,6 +405,16 @@ public class OrderService {
   @Transactional
   public void cancelOpenOrders() {
     findCancellableOrders().forEach(this::cancelIfIsActive);
+  }
+
+  /** Cancels the active orders of one strategy; returns how many cancels were sent. */
+  @Transactional
+  public int cancelOpenOrdersOfStrategy(String strategyName) {
+    List<OrderEntity> orders = findCancellableOrders().stream()
+        .filter(o -> o.getStrategy() != null && o.getStrategy().getName().equalsIgnoreCase(strategyName))
+        .toList();
+    orders.forEach(this::cancelIfIsActive);
+    return orders.size();
   }
 
   private void cancelIfIsActive(OrderEntity order) {

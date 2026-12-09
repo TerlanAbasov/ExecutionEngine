@@ -6,6 +6,7 @@ import com.quant.finance.execution.dto.TradeCommandDto;
 import com.quant.finance.execution.entity.AlertEntity;
 import com.quant.finance.execution.entity.StrategyEntity;
 import com.quant.finance.execution.model.Position;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +22,10 @@ public class TradeService {
   @Lazy
   @Autowired
   private StrategyService strategyService;
+
+  @Lazy
+  @Autowired
+  private PositionCloseService positionCloseService;
 
   public void trade(AlertEntity alert,
                     StrategyEntity strategy,
@@ -56,11 +61,8 @@ public class TradeService {
     executor.sell(commandDto);*/
   }
 
-  public void closeAllPositions(TradeCommandDto commandDto) {
-    //todo get sec type from command
-    Types.SecType secType = Types.SecType.STK;
-
-    TradeExecutor executor = factory.resolve(secType);
-    executor.closeAllPositions(commandDto);
+  /** Closes every open stock position at market; returns one line per symbol. */
+  public List<String> closeAllPositions(TradeCommandDto commandDto) {
+    return positionCloseService.closeAll(commandDto.getRequestedBy());
   }
 }

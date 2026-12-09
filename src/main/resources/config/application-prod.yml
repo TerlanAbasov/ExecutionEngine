@@ -27,12 +27,17 @@ spring:
         change-log: classpath:/changelog/master.yaml
 
 application:
+    security:
+        jwt-secret: '${EXECUTION_ENGINE_JWT_SECRET:${DECISION_ENGINE_JWT_SECRET:}}'   # must equal DecisionEngine's secret
+        webhook-secret: '${EXECUTION_ENGINE_WEBHOOK_SECRET:}'                       # blank leaves the TradingView hook open
+        user-store:                     # blank url: app_user is read through this app's own datasource (same quant database)
+            schema: engine
     client:
         route:
             url: 'https://vmi3117463.contaboserver.net/webhook/algo-trade'
         telegram:
             url: 'https://api.telegram.org'
-            token: '8068983143:AAGyxjjqig8ZJAjBFuxdg8Obwy-Y41OKCdA'
+            token: '${TELEGRAM_BOT_TOKEN:}'
             chatId: '1014578999'
             botUsername: TradingViewAletsBot
             enabled: false
