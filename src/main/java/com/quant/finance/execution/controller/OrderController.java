@@ -2,6 +2,13 @@ package com.quant.finance.execution.controller;
 
 import com.ib.client.OrderStatus;
 import com.quant.finance.execution.dto.api.ExecutionDto;
+import com.quant.finance.execution.dto.api.ManualOrderRequest;
+import com.quant.finance.execution.security.Roles;
+import com.quant.finance.execution.service.ManualOrderService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import com.quant.finance.execution.dto.api.OrderDto;
 import com.quant.finance.execution.dto.api.PageDto;
 import com.quant.finance.execution.service.ManagementQueryService;
@@ -27,6 +34,7 @@ public class OrderController {
 
   private final ManagementQueryService queryService;
   private final OrderService orderService;
+  private final ManualOrderService manualOrderService;
 
   /** Orders newest first, each with its fills. entriesOnly=true hides bracket take-profit/stop-loss children. */
   @GetMapping("/orders")
@@ -42,6 +50,16 @@ public class OrderController {
     return queryService.orders(
         new ManagementQueryService.OrderFilter(status, symbol, strategyId, createdBy, from, to, entriesOnly),
         pageable);
+  }
+
+  /**
+   * Places a stock order exactly as given (quantity, type, prices, time in force; no bracket). Answers 201 with the
+   * saved order at once; the contract lookup and sending to IB follow, so watch its status. USER or ADMIN.
+   */
+  @PostMapping("/orders")
+  @ResponseStatus(HttpStatus.CREATED)
+  public OrderDto place(@Valid @RequestBody ManualOrderRequest request) {
+    return manualOrderService.place(request, Roles.currentUsername());
   }
 
   @GetMapping("/orders/{id}")
