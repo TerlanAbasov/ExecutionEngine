@@ -15,6 +15,33 @@ public class ApplicationProperties {
   private final Params params = new Params();
   private final Security security = new Security();
   private final Engine engine = new Engine();
+  private final MarketData marketData = new MarketData();
+
+  /** IB market data served to DecisionEngine (historical bars, live bars, latest prices). */
+  @Getter
+  @Setter
+  public static class MarketData {
+    /** IB market data type: 1 real-time, 2 frozen, 3 delayed, 4 delayed-frozen. */
+    private int marketDataType = 1;
+    /** true: regular trading hours only; false: include pre/post-market bars (as Alpaca's bars do). */
+    private boolean useRth = false;
+    /** How long one IB historical request may take before it is cancelled. */
+    private int historicalTimeoutSeconds = 60;
+    /** How long a latest-price snapshot may take. */
+    private int snapshotTimeoutSeconds = 10;
+    /** Historical requests allowed per window: IB soft-throttles bursts and refuses outright pacing violations. */
+    private int maxRequestsPerWindow = 50;
+    private int windowSeconds = 60;
+    /** After a pacing violation, wait this long and retry (at most pacingRetries times). */
+    private int pacingRetryDelaySeconds = 30;
+    private int pacingRetries = 2;
+    /** Widest from/to range one /bars call may ask for at 1Min (one IB request per day of it). */
+    private int maxIntradayDaysPerCall = 10;
+    /** Days of 1Min bars a live subscription streams; anything older is backfilled with historical requests. */
+    private int liveIntradaySubscriptionDays = 2;
+    /** A live subscription nobody read for this long is cancelled. */
+    private int liveIdleMinutes = 30;
+  }
 
   /**
    * API security. Users log in through DecisionEngine, which signs HS256 tokens with the same secret; this app

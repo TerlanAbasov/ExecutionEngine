@@ -27,7 +27,7 @@ import org.springframework.security.web.SecurityFilterChain;
  * {@link AppUserJwtConverter} checks the user against app_user. Rules:
  * <ul>
  *   <li>open: the TradingView webhook (checked by its own shared secret), health, API docs</li>
- *   <li>SERVICE (DecisionEngine auto-trading): trade commands and engine status only</li>
+ *   <li>SERVICE (DecisionEngine auto-trading): trade commands, engine status and market data only</li>
  *   <li>ADMIN: strategy and kill-switch changes, engine restart/stop/start, close-all, cancel-all</li>
  *   <li>USER or ADMIN: everything else under /api</li>
  * </ul>
@@ -57,6 +57,7 @@ public class SecurityConfig {
 
             .requestMatchers(HttpMethod.POST, "/api/v1/trades/command").hasAnyRole(SERVICE, USER, ADMIN)
             .requestMatchers(HttpMethod.GET, "/api/v1/engine/status").hasAnyRole(SERVICE, USER, ADMIN)
+            .requestMatchers(HttpMethod.GET, "/api/v1/market-data/**").hasAnyRole(SERVICE, USER, ADMIN)
 
             .requestMatchers(HttpMethod.GET, "/api/v1/strategies/**", "/api/v1/kill-switches/**")
             .hasAnyRole(USER, ADMIN)

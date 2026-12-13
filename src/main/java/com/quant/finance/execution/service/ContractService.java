@@ -69,7 +69,7 @@ public class ContractService {
     contractMap.remove(requestId);
   }
 
-  private Contract buildContract(String symbol, Types.SecType secType) {
+  public Contract buildContract(String symbol, Types.SecType secType) {
     Contract contract = new Contract();
     contract.secType(secType);
 
