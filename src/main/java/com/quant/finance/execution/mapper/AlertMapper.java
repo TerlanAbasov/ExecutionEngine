@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.Locale;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.Named;
@@ -74,7 +75,7 @@ public interface AlertMapper {
     }
 
     try {
-      String normalized = interval.trim().toUpperCase();
+      String normalized = interval.trim().toUpperCase(Locale.ROOT);
 
       // 🔹 Seconds (e.g. 5S)
       if (normalized.endsWith("S")) {
