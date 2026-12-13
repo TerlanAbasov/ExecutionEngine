@@ -4,6 +4,7 @@ import com.ib.client.OrderType;
 import com.ib.client.Types;
 import com.quant.finance.execution.dto.TradeCommandDto;
 import com.quant.finance.execution.enums.BotCommand;
+import java.util.Locale;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -17,7 +18,7 @@ public class CommandParser {
     }
 
     String[] parts = text.trim().split("\\s+");
-    String cmd = parts[0].toLowerCase();
+    String cmd = parts[0].toLowerCase(Locale.ROOT);
 
     log.info("\uD83D\uDCE9 '{}' command  received", cmd);
 

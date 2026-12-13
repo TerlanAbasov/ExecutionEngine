@@ -10,6 +10,7 @@ import com.quant.finance.execution.repository.KillSwitchRepository;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -188,11 +189,11 @@ public class KillSwitchService {
     }
     if (StringUtils.isBlank(request.scopeValue())) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-          "scopeValue (the " + request.scope().name().toLowerCase() + ") is required for a " + request.scope()
+          "scopeValue (the " + request.scope().name().toLowerCase(Locale.ROOT) + ") is required for a " + request.scope()
               + " kill switch");
     }
     String value = request.scopeValue().trim();
-    return request.scope() == KillSwitchScope.SYMBOL ? value.toUpperCase() : value;
+    return request.scope() == KillSwitchScope.SYMBOL ? value.toUpperCase(Locale.ROOT) : value;
   }
 
   private void ensureUnique(KillSwitchScope scope, String scopeValue, Integer ownId) {

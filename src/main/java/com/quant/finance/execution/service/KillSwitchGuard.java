@@ -6,6 +6,7 @@ import com.quant.finance.execution.repository.KillSwitchRepository;
 import java.time.Clock;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -75,7 +76,7 @@ public class KillSwitchGuard {
   static String describe(KillSwitchEntity killSwitch) {
     String target = killSwitch.getScope() == KillSwitchScope.GLOBAL
         ? "Global kill switch"
-        : "Kill switch for " + killSwitch.getScope().name().toLowerCase() + " " + killSwitch.getScopeValue();
+        : "Kill switch for " + killSwitch.getScope().name().toLowerCase(Locale.ROOT) + " " + killSwitch.getScopeValue();
     StringBuilder text = new StringBuilder(target).append(" is active");
     if (killSwitch.getReason() != null) {
       text.append(" (").append(killSwitch.getReason());

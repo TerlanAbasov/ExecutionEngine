@@ -10,6 +10,7 @@ import com.quant.finance.execution.service.PositionCloseService;
 import com.quant.finance.execution.service.PositionService;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,7 +49,7 @@ public class PositionController {
   /** Cancels the symbol's working orders, then closes the position at market. */
   @PostMapping("/positions/{symbol}/close")
   public Map<String, String> close(@PathVariable String symbol) {
-    return Map.of("message", positionCloseService.close(symbol.trim().toUpperCase(), Roles.currentUsername()));
+    return Map.of("message", positionCloseService.close(symbol.trim().toUpperCase(Locale.ROOT), Roles.currentUsername()));
   }
 
   /** Closes every stock position at market. ADMIN only. */

@@ -15,6 +15,7 @@ import com.quant.finance.execution.repository.OrderRepository;
 import jakarta.persistence.criteria.JoinType;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -47,7 +48,7 @@ public class ManagementQueryService {
       spec = spec.and((r, q, cb) -> cb.equal(r.get("status"), filter.status()));
     }
     if (StringUtils.isNotBlank(filter.symbol())) {
-      spec = spec.and((r, q, cb) -> cb.equal(cb.upper(r.get("symbol")), filter.symbol().trim().toUpperCase()));
+      spec = spec.and((r, q, cb) -> cb.equal(cb.upper(r.get("symbol")), filter.symbol().trim().toUpperCase(Locale.ROOT)));
     }
     if (filter.strategyId() != null) {
       spec = spec.and((r, q, cb) -> cb.equal(r.join("strategy", JoinType.LEFT).get("id"), filter.strategyId()));
@@ -78,7 +79,7 @@ public class ManagementQueryService {
                                           Pageable pageable) {
     Specification<ExecutionEntity> spec = Specification.unrestricted();
     if (StringUtils.isNotBlank(symbol)) {
-      spec = spec.and((r, q, cb) -> cb.equal(cb.upper(r.get("order").get("symbol")), symbol.trim().toUpperCase()));
+      spec = spec.and((r, q, cb) -> cb.equal(cb.upper(r.get("order").get("symbol")), symbol.trim().toUpperCase(Locale.ROOT)));
     }
     if (strategyId != null) {
       spec = spec.and((r, q, cb) ->
@@ -101,7 +102,7 @@ public class ManagementQueryService {
       spec = spec.and((r, q, cb) -> cb.equal(r.get("state"), state));
     }
     if (StringUtils.isNotBlank(symbol)) {
-      spec = spec.and((r, q, cb) -> cb.equal(cb.upper(r.get("symbol")), symbol.trim().toUpperCase()));
+      spec = spec.and((r, q, cb) -> cb.equal(cb.upper(r.get("symbol")), symbol.trim().toUpperCase(Locale.ROOT)));
     }
     if (StringUtils.isNotBlank(strategy)) {
       spec = spec.and((r, q, cb) -> cb.equal(r.get("strategy"), strategy.trim()));

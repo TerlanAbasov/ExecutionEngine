@@ -26,6 +26,7 @@ import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
 import java.util.EnumSet;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
@@ -88,7 +89,7 @@ public class ManualOrderService {
    * before IB's contract answer (another thread) updates it.
    */
   public OrderDto place(ManualOrderRequest request, String user) {
-    String symbol = request.symbol().trim().toUpperCase();
+    String symbol = request.symbol().trim().toUpperCase(Locale.ROOT);
     TimeInForce tif = request.tif() != null ? request.tif() : TimeInForce.DAY;
     validate(request, tif);
 

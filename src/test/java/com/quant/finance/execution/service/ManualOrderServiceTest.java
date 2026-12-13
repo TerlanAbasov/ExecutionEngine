@@ -24,6 +24,7 @@ import com.quant.finance.execution.repository.OrderRepository;
 import com.quant.finance.execution.repository.StrategyRepository;
 import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
@@ -129,6 +130,21 @@ class ManualOrderServiceTest {
 
     assertThatThrownBy(() -> service.place(request(Action.BUY, 1d, OrderType.MKT, null, null, "nope"), "alice"))
         .isInstanceOf(ResponseStatusException.class).hasMessageContaining("not found");
+  }
+
+  @Test
+  void symbolsAreUpperCasedTheEnglishWayWhateverTheHostLocale() {
+    Locale original = Locale.getDefault();
+    Locale.setDefault(Locale.forLanguageTag("az-AZ")); // would turn "ibm" into "İBM"
+    try {
+      OrderDto order = service.place(new ManualOrderRequest(" ibm ", Action.BUY, 1d, OrderType.MKT, null, null,
+          TimeInForce.DAY, null), "alice");
+
+      assertThat(order.symbol()).isEqualTo("IBM");
+      verify(contracts).requestContract("IBM", "STK");
+    } finally {
+      Locale.setDefault(original);
+    }
   }
 
   private static ManualOrderRequest request(Action side, Double quantity, OrderType type, String limit, String stop,

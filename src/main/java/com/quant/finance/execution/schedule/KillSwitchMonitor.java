@@ -16,6 +16,7 @@ import jakarta.persistence.criteria.JoinType;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
@@ -137,7 +138,7 @@ public class KillSwitchMonitor {
   private static Specification<OrderEntity> orderScope(KillSwitchEntity killSwitch) {
     return switch (killSwitch.getScope()) {
       case GLOBAL -> Specification.unrestricted();
-      case SYMBOL -> (r, q, cb) -> cb.equal(cb.upper(r.get("symbol")), killSwitch.getScopeValue().toUpperCase());
+      case SYMBOL -> (r, q, cb) -> cb.equal(cb.upper(r.get("symbol")), killSwitch.getScopeValue().toUpperCase(Locale.ROOT));
       case STRATEGY -> (r, q, cb) -> cb.equal(r.join("strategy", JoinType.LEFT).get("name"),
           killSwitch.getScopeValue());
     };
@@ -147,7 +148,7 @@ public class KillSwitchMonitor {
     return switch (killSwitch.getScope()) {
       case GLOBAL -> Specification.unrestricted();
       case SYMBOL -> (r, q, cb) -> cb.equal(cb.upper(r.get("order").get("symbol")),
-          killSwitch.getScopeValue().toUpperCase());
+          killSwitch.getScopeValue().toUpperCase(Locale.ROOT));
       case STRATEGY -> (r, q, cb) -> cb.equal(r.join("order").join("strategy", JoinType.LEFT).get("name"),
           killSwitch.getScopeValue());
     };
