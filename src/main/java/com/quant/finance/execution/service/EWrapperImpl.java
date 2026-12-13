@@ -33,6 +33,7 @@ import com.ib.client.protobuf.OrderStatusProto;
 import com.quant.finance.execution.client.IBClient;
 import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.error.IBErrorHandler;
+import com.quant.finance.execution.marketdata.IbMarketDataService;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -55,9 +56,11 @@ public class EWrapperImpl implements EWrapper {
   private final ExecutionService executionService;
   private final IBErrorHandler ibErrorHandler;
   private final AccountService accountService;
+  private final IbMarketDataService marketDataService;
 
   @Override
-  public void tickPrice(int i, int i1, double v, TickAttrib tickAttrib) {
+  public void tickPrice(int requestId, int field, double price, TickAttrib tickAttrib) {
+    marketDataService.onTickPrice(requestId, field, price);
   }
 
   @Override
@@ -182,7 +185,8 @@ public class EWrapperImpl implements EWrapper {
   }
 
   @Override
-  public void historicalData(int i, Bar bar) {
+  public void historicalData(int requestId, Bar bar) {
+    marketDataService.onHistoricalData(requestId, bar);
   }
 
   @Override
@@ -223,8 +227,8 @@ public class EWrapperImpl implements EWrapper {
   }
 
   @Override
-  public void tickSnapshotEnd(int i) {
-
+  public void tickSnapshotEnd(int requestId) {
+    marketDataService.onTickSnapshotEnd(requestId);
   }
 
   @Override
@@ -319,6 +323,7 @@ public class EWrapperImpl implements EWrapper {
 
   @Override
   public void connectionClosed() {
+    marketDataService.onConnectionLost("connection closed");
   }
 
   @Override
@@ -370,8 +375,8 @@ public class EWrapperImpl implements EWrapper {
   }
 
   @Override
-  public void historicalDataEnd(int i, String s, String s1) {
-
+  public void historicalDataEnd(int requestId, String startDate, String endDate) {
+    marketDataService.onHistoricalDataEnd(requestId);
   }
 
   @Override
@@ -418,8 +423,8 @@ public class EWrapperImpl implements EWrapper {
   }
 
   @Override
-  public void historicalDataUpdate(int i, Bar bar) {
-
+  public void historicalDataUpdate(int requestId, Bar bar) {
+    marketDataService.onHistoricalDataUpdate(requestId, bar);
   }
 
   @Override

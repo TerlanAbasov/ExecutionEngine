@@ -3,6 +3,7 @@ package com.quant.finance.execution.error;
 import com.quant.finance.execution.client.IBClient;
 import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.entity.OrderEntity;
+import com.quant.finance.execution.marketdata.IbMarketDataService;
 import com.quant.finance.execution.service.NotificationService;
 import com.quant.finance.execution.service.OrderService;
 import java.util.Optional;
@@ -27,6 +28,7 @@ public class IBErrorHandler {
   private final OrderService orderService;
   private final NotificationService notificationService;
   private final ApplicationProperties properties;
+  private final IbMarketDataService marketDataService;
 
   private final AtomicBoolean connectionHealthy = new AtomicBoolean(false);
   private final AtomicBoolean reconnectInProgress = new AtomicBoolean(false);
@@ -39,10 +41,21 @@ public class IBErrorHandler {
       Set.of(200, 201, 202, 321, 326, 399, 503, 504, 507, 1100, 1101, 1102, 2110, 10147);
 
   private static final Set<Integer> RETRIABLE_CONNECTION_ERROR_CODES = Set.of(502, 1300);
+  /** Connectivity lost (1100) or restored with market data lost (1101): IB's streams are gone. */
+  private static final Set<Integer> MARKET_DATA_LOST_CODES = Set.of(502, 1100, 1101, 1300);
 
   public void handleError(int orderId, long reqId, int code, String message, String advancedMsg) {
 
     String errorText = String.format("orderId=%d, code=%d, message=%s", orderId, code, message);
+
+    if (MARKET_DATA_LOST_CODES.contains(code)) {
+      marketDataService.onConnectionLost("IB code " + code);
+    }
+
+    // the id of a historical-bar, live-bar or snapshot request, not an order's
+    if (marketDataService.onError(orderId, code, message)) {
+      return;
+    }
 
     if (CONNECTION_OK_CODES.contains(code)) {
       handleConnectionOk();
