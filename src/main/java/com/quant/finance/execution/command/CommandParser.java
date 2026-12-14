@@ -44,6 +44,7 @@ public class CommandParser {
       case "/restartengine" -> new TradeCommandDto(BotCommand.RESTART_ENGINE, chatId, text);
       case "/stopengine" -> new TradeCommandDto(BotCommand.STOP_ENGINE, chatId, text);
       case "/startengine" -> new TradeCommandDto(BotCommand.START_ENGINE, chatId, text);
+      case "/deployengine" -> new TradeCommandDto(BotCommand.DEPLOY_ENGINE, chatId, text);
       default -> unknown(text, chatId);
     };
   }

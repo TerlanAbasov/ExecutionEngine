@@ -3,6 +3,7 @@ package com.quant.finance.execution.controller;
 import static com.quant.finance.execution.enums.BotCommand.BUY;
 import static com.quant.finance.execution.enums.BotCommand.CANCEL_OPEN_ORDERS;
 import static com.quant.finance.execution.enums.BotCommand.CLOSE_ALL;
+import static com.quant.finance.execution.enums.BotCommand.DEPLOY_ENGINE;
 import static com.quant.finance.execution.enums.BotCommand.RESTART_ENGINE;
 import static com.quant.finance.execution.enums.BotCommand.SELL;
 import static com.quant.finance.execution.enums.BotCommand.START_ENGINE;
@@ -39,7 +40,7 @@ public class TradeController {
   private static final Set<BotCommand> SERVICE_COMMANDS = EnumSet.of(BUY, SELL);
   /** Account-wide or process-wide actions: admins only. */
   private static final Set<BotCommand> ADMIN_COMMANDS =
-      EnumSet.of(CLOSE_ALL, CANCEL_OPEN_ORDERS, RESTART_ENGINE, STOP_ENGINE, START_ENGINE);
+      EnumSet.of(CLOSE_ALL, CANCEL_OPEN_ORDERS, RESTART_ENGINE, STOP_ENGINE, START_ENGINE, DEPLOY_ENGINE);
 
   private final CommandDispatcher commandDispatcher;
 
