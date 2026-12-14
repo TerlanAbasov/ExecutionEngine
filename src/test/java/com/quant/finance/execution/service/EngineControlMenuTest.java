@@ -38,9 +38,9 @@ class EngineControlMenuTest {
 
     EditMessageText edit = lastEdit();
     assertThat(edit.getText()).contains("Restart ExecutionEngine?");
-    assertThat(edit.getReplyMarkup().getKeyboard().get(0))
-        .extracting(b -> b.getCallbackData())
-        .containsExactly(EngineControlMenu.OK + "RESTART", EngineControlMenu.MENU);
+    assertThat(edit.getReplyMarkup().getKeyboard().get(0).get(0).getCallbackData())
+        .startsWith(EngineControlMenu.OK + "RESTART:");
+    assertThat(edit.getReplyMarkup().getKeyboard().get(0).get(1).getCallbackData()).isEqualTo(EngineControlMenu.MENU);
     verify(dispatcher, never()).dispatch(any());
   }
 
@@ -48,7 +48,8 @@ class EngineControlMenuTest {
   void confirmRunsTheCommandAndShowsTheAnswer() throws Exception {
     when(dispatcher.dispatch(any())).thenReturn(CommandResult.accepted("Deploying <main>", "t1"));
 
-    menu.onCallback(press(EngineControlMenu.OK + "DEPLOY", Instant.now()), "telegram:1");
+    menu.onCallback(press(EngineControlMenu.OK + "DEPLOY:" + Instant.now().getEpochSecond(), Instant.now()),
+        "telegram:1");
 
     ArgumentCaptor<TradeCommandDto> sent = ArgumentCaptor.forClass(TradeCommandDto.class);
     verify(dispatcher).dispatch(sent.capture());
@@ -56,17 +57,37 @@ class EngineControlMenuTest {
     assertThat(sent.getValue().getRequestedBy()).isEqualTo("telegram:1");
     EditMessageText edit = lastEdit();
     assertThat(edit.getText()).isEqualTo("🚀 Deploying &lt;main&gt;");
-    assertThat(edit.getReplyMarkup()).isNull();
+    assertThat(edit.getReplyMarkup().getKeyboard().get(0))
+        .extracting(b -> b.getCallbackData())
+        .containsExactly(EngineControlMenu.MENU, TelegramMenu.HOME);
   }
 
   @Test
-  void anOldMenuRunsNothing() throws Exception {
-    Instant old = Instant.now().minus(EngineControlMenu.TTL).minusSeconds(5);
+  void anOldQuestionRunsNothing() throws Exception {
+    long askedAt = Instant.now().minus(EngineControlMenu.TTL).minusSeconds(5).getEpochSecond();
 
-    menu.onCallback(press(EngineControlMenu.OK + "STOP", old), "telegram:1");
+    menu.onCallback(press(EngineControlMenu.OK + "STOP:" + askedAt, Instant.now()), "telegram:1");
 
     verify(dispatcher, never()).dispatch(any());
     assertThat(lastEdit().getText()).contains("expired");
+  }
+
+  @Test
+  void anOldMenuMessageStillWorks() throws Exception {
+    when(dispatcher.dispatch(any())).thenReturn(CommandResult.accepted("Restarting", "t1"));
+    Instant yesterday = Instant.now().minusSeconds(86_400);
+
+    menu.onCallback(press(EngineControlMenu.OK + "RESTART:" + Instant.now().getEpochSecond(), yesterday),
+        "telegram:1");
+
+    verify(dispatcher).dispatch(any());
+  }
+
+  @Test
+  void theEngineMenuLinksBackToTheMainMenu() {
+    assertThat(EngineControlMenu.menuButtons().getKeyboard())
+        .flatExtracting(row -> row.stream().map(b -> b.getCallbackData()).toList())
+        .contains(TelegramMenu.HOME);
   }
 
   @Test
@@ -79,7 +100,7 @@ class EngineControlMenuTest {
   }
 
   @Test
-  void addsControlToTheCommandMenuAndKeepsTheRest() throws Exception {
+  void addsMenuAndControlToTheCommandMenuAndKeepsTheRest() throws Exception {
     properties.getClient().getTelegram().setEnabled(true);
     when(telegram.execute(any(GetMyCommands.class)))
         .thenReturn(new ArrayList<>(List.of(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("positions", "Open positions"))));
@@ -88,14 +109,16 @@ class EngineControlMenuTest {
 
     ArgumentCaptor<SetMyCommands> set = ArgumentCaptor.forClass(SetMyCommands.class);
     verify(telegram).execute(set.capture());
-    assertThat(set.getValue().getCommands()).extracting(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand).containsExactly("positions", "control");
+    assertThat(set.getValue().getCommands()).extracting(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand).containsExactly("positions", "menu", "control");
   }
 
   @Test
-  void leavesTheMenuAloneWhenControlIsAlreadyThere() throws Exception {
+  void leavesTheMenuAloneWhenBothAreAlreadyThere() throws Exception {
     properties.getClient().getTelegram().setEnabled(true);
     when(telegram.execute(any(GetMyCommands.class)))
-        .thenReturn(new ArrayList<>(List.of(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("control", "Buttons"))));
+        .thenReturn(new ArrayList<>(List.of(
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("control", "Buttons"),
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("menu", "Menu"))));
 
     menu.registerCommand();
 
