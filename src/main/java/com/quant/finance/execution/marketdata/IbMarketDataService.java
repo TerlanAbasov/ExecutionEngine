@@ -229,6 +229,8 @@ public class IbMarketDataService {
       MarketBar parsed = toMarketBar(requestId, bar);
       if (parsed != null) {
         live.put(parsed);
+        log.info("Live bar {} @ {} (request {}): time={} O={} H={} L={} C={} V={}", live.symbol, live.size.label,
+            requestId, parsed.time(), parsed.open(), parsed.high(), parsed.low(), parsed.close(), parsed.volume());
       }
     }
   }
