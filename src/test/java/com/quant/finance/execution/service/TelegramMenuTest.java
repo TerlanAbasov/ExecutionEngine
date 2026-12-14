@@ -58,7 +58,7 @@ class TelegramMenuTest {
   void theMainMenuLeadsToEveryCategoryAndTheEngine() {
     assertThat(data(TelegramMenu.homeButtons())).containsExactly(
         TelegramMenu.CAT + "PORTFOLIO", TelegramMenu.CAT + "ORDERS", TelegramMenu.CAT + "ACCOUNT",
-        EngineControlMenu.MENU);
+        EngineControlMenu.MENU, LiveStreamsMenu.LIST);
   }
 
   @Test

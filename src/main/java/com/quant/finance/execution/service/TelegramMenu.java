@@ -350,7 +350,8 @@ public class TelegramMenu {
         List.of(button(Category.PORTFOLIO.label, CAT + Category.PORTFOLIO.name()),
             button(Category.ORDERS.label, CAT + Category.ORDERS.name())),
         List.of(button(Category.ACCOUNT.label, CAT + Category.ACCOUNT.name()),
-            button("⚙️ Engine", EngineControlMenu.MENU))));
+            button("⚙️ Engine", EngineControlMenu.MENU)),
+        List.of(button("📡 Live streams", LiveStreamsMenu.LIST))));
   }
 
   static String categoryText(Category category) {
