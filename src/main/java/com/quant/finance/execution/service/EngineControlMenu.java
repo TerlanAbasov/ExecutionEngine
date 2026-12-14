@@ -1,19 +1,26 @@
 package com.quant.finance.execution.service;
 
 import com.quant.finance.execution.command.CommandDispatcher;
+import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.dto.CommandResult;
 import com.quant.finance.execution.dto.TradeCommandDto;
 import com.quant.finance.execution.enums.BotCommand;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.ParseMode;
+import org.telegram.telegrambots.meta.api.methods.commands.GetMyCommands;
+import org.telegram.telegrambots.meta.api.methods.commands.SetMyCommands;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
@@ -40,9 +47,12 @@ public class EngineControlMenu {
   static final String OK = PREFIX + "ok:";
   static final String MENU = PREFIX + "menu";
   static final Duration TTL = Duration.ofMinutes(10);
+  static final String COMMAND = "control";
+  static final String COMMAND_DESCRIPTION = "Deploy, restart, stop or start the engine with buttons";
 
   private final TelegramClient telegramClient;
   private final CommandDispatcher commandDispatcher;
+  private final ApplicationProperties properties;
   private final Clock clock = Clock.systemUTC();
 
   enum Action {
@@ -71,6 +81,32 @@ public class EngineControlMenu {
 
     static Optional<Action> of(String name) {
       return Arrays.stream(values()).filter(a -> a.name().equals(name)).findFirst();
+    }
+  }
+
+  /**
+   * Puts /control into the bot's command menu at startup. The menu may have been set in BotFather, so it is read and
+   * only extended: every command already there stays.
+   */
+  @EventListener(ApplicationReadyEvent.class)
+  public void registerCommand() {
+    if (!properties.getClient().getTelegram().isEnabled()) {
+      return;
+    }
+    try {
+      // Telegram's BotCommand (a menu entry), not this project's BotCommand enum
+      List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> current =
+          telegramClient.execute(new GetMyCommands());
+      List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> commands =
+          new ArrayList<>(current == null ? List.of() : current);
+      if (commands.stream().anyMatch(c -> COMMAND.equals(c.getCommand()))) {
+        return;
+      }
+      commands.add(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand(COMMAND, COMMAND_DESCRIPTION));
+      telegramClient.execute(SetMyCommands.builder().commands(commands).build());
+      log.info("Telegram: added /{} to the bot's command menu ({} commands)", COMMAND, commands.size());
+    } catch (TelegramApiException e) {
+      log.warn("Telegram: could not add /{} to the command menu: {}", COMMAND, e.getMessage());
     }
   }
 

@@ -8,12 +8,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.quant.finance.execution.command.CommandDispatcher;
+import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.dto.CommandResult;
 import com.quant.finance.execution.dto.TradeCommandDto;
 import com.quant.finance.execution.enums.BotCommand;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.telegram.telegrambots.meta.api.methods.commands.GetMyCommands;
+import org.telegram.telegrambots.meta.api.methods.commands.SetMyCommands;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
 import org.telegram.telegrambots.meta.api.objects.chat.Chat;
@@ -24,7 +29,8 @@ class EngineControlMenuTest {
 
   private final TelegramClient telegram = mock(TelegramClient.class);
   private final CommandDispatcher dispatcher = mock(CommandDispatcher.class);
-  private final EngineControlMenu menu = new EngineControlMenu(telegram, dispatcher);
+  private final ApplicationProperties properties = new ApplicationProperties();
+  private final EngineControlMenu menu = new EngineControlMenu(telegram, dispatcher, properties);
 
   @Test
   void anActionAsksFirstAndRunsNothing() throws Exception {
@@ -70,6 +76,30 @@ class EngineControlMenuTest {
 
     assertThat(lastEdit().getText()).isEqualTo(EngineControlMenu.menuText());
     verify(dispatcher, never()).dispatch(any());
+  }
+
+  @Test
+  void addsControlToTheCommandMenuAndKeepsTheRest() throws Exception {
+    properties.getClient().getTelegram().setEnabled(true);
+    when(telegram.execute(any(GetMyCommands.class)))
+        .thenReturn(new ArrayList<>(List.of(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("positions", "Open positions"))));
+
+    menu.registerCommand();
+
+    ArgumentCaptor<SetMyCommands> set = ArgumentCaptor.forClass(SetMyCommands.class);
+    verify(telegram).execute(set.capture());
+    assertThat(set.getValue().getCommands()).extracting(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand).containsExactly("positions", "control");
+  }
+
+  @Test
+  void leavesTheMenuAloneWhenControlIsAlreadyThere() throws Exception {
+    properties.getClient().getTelegram().setEnabled(true);
+    when(telegram.execute(any(GetMyCommands.class)))
+        .thenReturn(new ArrayList<>(List.of(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("control", "Buttons"))));
+
+    menu.registerCommand();
+
+    verify(telegram, never()).execute(any(SetMyCommands.class));
   }
 
   private EditMessageText lastEdit() throws Exception {
