@@ -10,7 +10,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,23 +34,25 @@ import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import org.telegram.telegrambots.meta.generics.TelegramClient;
 
 /**
- * /control: one message whose buttons deploy, restart, stop or start the engine. Pressing an action turns the message
- * into a question with ✅ Confirm / ❌ Cancel; Confirm runs the same command as /deployengine, /restartengine, ... and
- * shows the answer in place of the buttons. A menu older than {@link #TTL} no longer runs anything.
+ * /control (and /menu's ⚙️ Engine): one message whose buttons deploy, restart, stop or start the engine. Pressing an
+ * action turns the message into a question with ✅ Confirm / ❌ Cancel; Confirm runs the same command as /deployengine,
+ * /restartengine, ... and shows the answer in place of the buttons. A ✅ answers only for {@link #TTL} after its
+ * question was shown (its callback data carries that time). At startup /control and /menu are added to the bot's
+ * command menu.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class EngineControlMenu {
 
-  /** Callback data of this menu's buttons: ec:ask:ACTION, ec:ok:ACTION, ec:menu. */
+  /** Callback data of this menu's buttons: ec:ask:ACTION, ec:ok:ACTION:EPOCH, ec:menu. */
   static final String PREFIX = "ec:";
   static final String ASK = PREFIX + "ask:";
   static final String OK = PREFIX + "ok:";
   static final String MENU = PREFIX + "menu";
-  static final Duration TTL = Duration.ofMinutes(10);
-  static final String COMMAND = "control";
-  static final String COMMAND_DESCRIPTION = "Deploy, restart, stop or start the engine with buttons";
+  static final Duration TTL = Duration.ofMinutes(2);
+  /** Entries this app adds to the bot's command menu: name -> description. */
+  static final Map<String, String> MENU_COMMANDS = menuCommands();
 
   private final TelegramClient telegramClient;
   private final CommandDispatcher commandDispatcher;
@@ -84,9 +88,16 @@ public class EngineControlMenu {
     }
   }
 
+  private static Map<String, String> menuCommands() {
+    Map<String, String> commands = new LinkedHashMap<>();
+    commands.put("menu", "All commands as buttons");
+    commands.put("control", "Deploy, restart, stop or start the engine with buttons");
+    return commands;
+  }
+
   /**
-   * Puts /control into the bot's command menu at startup. The menu may have been set in BotFather, so it is read and
-   * only extended: every command already there stays.
+   * Puts /menu and /control into the bot's command menu at startup. The menu may have been set in BotFather, so it is
+   * read and only extended: every command already there stays.
    */
   @EventListener(ApplicationReadyEvent.class)
   public void registerCommand() {
@@ -99,14 +110,20 @@ public class EngineControlMenu {
           telegramClient.execute(new GetMyCommands());
       List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> commands =
           new ArrayList<>(current == null ? List.of() : current);
-      if (commands.stream().anyMatch(c -> COMMAND.equals(c.getCommand()))) {
+      List<String> added = new ArrayList<>();
+      MENU_COMMANDS.forEach((name, description) -> {
+        if (commands.stream().noneMatch(c -> name.equals(c.getCommand()))) {
+          commands.add(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand(name, description));
+          added.add("/" + name);
+        }
+      });
+      if (added.isEmpty()) {
         return;
       }
-      commands.add(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand(COMMAND, COMMAND_DESCRIPTION));
       telegramClient.execute(SetMyCommands.builder().commands(commands).build());
-      log.info("Telegram: added /{} to the bot's command menu ({} commands)", COMMAND, commands.size());
+      log.info("Telegram: added {} to the bot's command menu ({} commands)", added, commands.size());
     } catch (TelegramApiException e) {
-      log.warn("Telegram: could not add /{} to the command menu: {}", COMMAND, e.getMessage());
+      log.warn("Telegram: could not add {} to the command menu: {}", MENU_COMMANDS.keySet(), e.getMessage());
     }
   }
 
@@ -137,17 +154,20 @@ public class EngineControlMenu {
 
     if (MENU.equals(data)) {
       edit(chatId, messageId, menuText(), menuButtons());
-      return;
-    }
-    if (expired(message)) {
-      edit(chatId, messageId, "⌛ This menu has expired. Send /control again.", null);
-      return;
-    }
-    if (data.startsWith(ASK)) {
+    } else if (data.startsWith(ASK)) {
       Action.of(data.substring(ASK.length())).ifPresent(action ->
-          edit(chatId, messageId, question(action), confirmButtons(action)));
+          edit(chatId, messageId, question(action), confirmButtons(action, clock.instant().getEpochSecond())));
     } else if (data.startsWith(OK)) {
-      Action.of(data.substring(OK.length())).ifPresent(action -> run(action, chatId, messageId, user));
+      String[] parts = data.substring(OK.length()).split(":");
+      Optional<Action> action = parts.length == 2 ? Action.of(parts[0]) : Optional.empty();
+      if (action.isEmpty()) {
+        return;
+      }
+      if (expired(parts[1])) {
+        edit(chatId, messageId, "⌛ That question has expired. Pick the action again.", backButtons());
+        return;
+      }
+      run(action.get(), chatId, messageId, user);
     }
   }
 
@@ -157,13 +177,16 @@ public class EngineControlMenu {
     CommandResult result = commandDispatcher.dispatch(command);
     log.info("AUDIT user={} via=telegram-menu command={} -> {}: {}", user, action.command, result.status(),
         result.message());
-    edit(chatId, messageId, action.icon + " " + esc(result.message()), null);
+    edit(chatId, messageId, action.icon + " " + esc(result.message()), backButtons());
   }
 
-  private boolean expired(MaybeInaccessibleMessage message) {
-    Integer sent = message.getDate();
-    return sent == null || sent == 0
-        || clock.instant().isAfter(Instant.ofEpochSecond(sent).plus(TTL));
+  /** True when the question was asked at {@code epochSecond} more than {@link #TTL} ago (or the time is unreadable). */
+  private boolean expired(String epochSecond) {
+    try {
+      return clock.instant().isAfter(Instant.ofEpochSecond(Long.parseLong(epochSecond)).plus(TTL));
+    } catch (NumberFormatException e) {
+      return true;
+    }
   }
 
   static String menuText() {
@@ -178,13 +201,21 @@ public class EngineControlMenu {
     return InlineKeyboardMarkup.builder()
         .keyboardRow(new InlineKeyboardRow(button(Action.DEPLOY, ASK), button(Action.RESTART, ASK)))
         .keyboardRow(new InlineKeyboardRow(button(Action.STOP, ASK), button(Action.START, ASK)))
+        .keyboardRow(new InlineKeyboardRow(TelegramMenu.button("🏠 Main menu", TelegramMenu.HOME)))
         .build();
   }
 
-  static InlineKeyboardMarkup confirmButtons(Action action) {
+  static InlineKeyboardMarkup backButtons() {
+    return InlineKeyboardMarkup.builder()
+        .keyboardRow(new InlineKeyboardRow(TelegramMenu.button("⬅ Engine", MENU),
+            TelegramMenu.button("🏠 Main menu", TelegramMenu.HOME)))
+        .build();
+  }
+
+  static InlineKeyboardMarkup confirmButtons(Action action, long askedAt) {
     return InlineKeyboardMarkup.builder()
         .keyboardRow(new InlineKeyboardRow(
-            InlineKeyboardButton.builder().text("✅ Confirm").callbackData(OK + action.name()).build(),
+            InlineKeyboardButton.builder().text("✅ Confirm").callbackData(OK + action.name() + ":" + askedAt).build(),
             InlineKeyboardButton.builder().text("❌ Cancel").callbackData(MENU).build()))
         .build();
   }

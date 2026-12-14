@@ -30,6 +30,7 @@ public class TelegramBotHandler
   private final CommandDispatcher commandDispatcher;
   private final TelegramClient telegramClient;
   private final EngineControlMenu engineControlMenu;
+  private final TelegramMenu telegramMenu;
 
   @PostConstruct
   public void init() {
@@ -74,9 +75,14 @@ public class TelegramBotHandler
 
     String user = "telegram:" + chatId;
     try (MDC.MDCCloseable ignored = MDC.putCloseable(UserLoggingFilter.MDC_KEY, user)) {
-      if (isControlCommand(text)) {
+      if (isCommand(text, "/control")) {
         log.info("AUDIT user={} /control menu", user);
         engineControlMenu.show(chatId);
+        return;
+      }
+      if (isCommand(text, "/menu")) {
+        log.info("AUDIT user={} /menu", user);
+        telegramMenu.show(chatId);
         return;
       }
       TradeCommandDto cmd = commandParser.parse(text, chatId);
@@ -91,15 +97,17 @@ public class TelegramBotHandler
     }
   }
 
-  /** /control or /control@ThisBot. */
-  private static boolean isControlCommand(String text) {
+  /** {@code command} or {@code command@ThisBot}. */
+  private static boolean isCommand(String text, String command) {
     String head = text.trim().split("\\s+")[0].toLowerCase();
-    return head.equals("/control") || head.startsWith("/control@");
+    return head.equals(command) || head.startsWith(command + "@");
   }
 
   /** A press of an inline button: only from the configured chat, like typed commands. */
   private void onCallback(CallbackQuery callback) {
-    if (!EngineControlMenu.isMenuCallback(callback.getData()) || callback.getMessage() == null) {
+    String data = callback.getData();
+    boolean engineMenu = EngineControlMenu.isMenuCallback(data);
+    if (!engineMenu && !TelegramMenu.isMenuCallback(data) || callback.getMessage() == null) {
       return;
     }
     Long chatId = callback.getMessage().getChatId();
@@ -111,7 +119,11 @@ public class TelegramBotHandler
     }
     try (MDC.MDCCloseable ignored = MDC.putCloseable(UserLoggingFilter.MDC_KEY, user)) {
       log.info("AUDIT user={} pressed {}", user, callback.getData());
-      engineControlMenu.onCallback(callback, user);
+      if (engineMenu) {
+        engineControlMenu.onCallback(callback, user);
+      } else {
+        telegramMenu.onCallback(callback, user);
+      }
     }
   }
 }
