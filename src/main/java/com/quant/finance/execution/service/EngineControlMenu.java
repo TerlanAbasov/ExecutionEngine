@@ -90,6 +90,7 @@ public class EngineControlMenu {
 
   private static Map<String, String> menuCommands() {
     Map<String, String> commands = new LinkedHashMap<>();
+    commands.put("start", "What this bot does, with the menu");
     commands.put("menu", "All commands as buttons");
     commands.put("control", "Deploy, restart, stop or start the engine with buttons");
     return commands;

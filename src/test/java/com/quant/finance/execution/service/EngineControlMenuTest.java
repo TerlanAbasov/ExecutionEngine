@@ -100,7 +100,7 @@ class EngineControlMenuTest {
   }
 
   @Test
-  void addsMenuAndControlToTheCommandMenuAndKeepsTheRest() throws Exception {
+  void addsStartMenuAndControlToTheCommandMenuAndKeepsTheRest() throws Exception {
     properties.getClient().getTelegram().setEnabled(true);
     when(telegram.execute(any(GetMyCommands.class)))
         .thenReturn(new ArrayList<>(List.of(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("positions", "Open positions"))));
@@ -109,14 +109,15 @@ class EngineControlMenuTest {
 
     ArgumentCaptor<SetMyCommands> set = ArgumentCaptor.forClass(SetMyCommands.class);
     verify(telegram).execute(set.capture());
-    assertThat(set.getValue().getCommands()).extracting(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand).containsExactly("positions", "menu", "control");
+    assertThat(set.getValue().getCommands()).extracting(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand).containsExactly("positions", "start", "menu", "control");
   }
 
   @Test
-  void leavesTheMenuAloneWhenBothAreAlreadyThere() throws Exception {
+  void leavesTheMenuAloneWhenAllAreAlreadyThere() throws Exception {
     properties.getClient().getTelegram().setEnabled(true);
     when(telegram.execute(any(GetMyCommands.class)))
         .thenReturn(new ArrayList<>(List.of(
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("start", "Start"),
             new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("control", "Buttons"),
             new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("menu", "Menu"))));
 

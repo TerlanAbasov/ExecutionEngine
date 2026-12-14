@@ -153,10 +153,15 @@ public class TelegramMenu {
 
   /** Sends the main menu to {@code chatId}. */
   public void show(long chatId) {
+    show(chatId, homeText());
+  }
+
+  /** Sends {@code html} with the main menu's buttons: /start uses it with a greeting. */
+  public void show(long chatId, String html) {
     try {
       telegramClient.execute(SendMessage.builder()
           .chatId(chatId)
-          .text(homeText())
+          .text(html)
           .parseMode(ParseMode.HTML)
           .replyMarkup(homeButtons())
           .build());
@@ -328,6 +333,12 @@ public class TelegramMenu {
     log.info("AUDIT user={} via=telegram-menu command={} {} -> {}: {}", user, item.command,
         identifier == null ? "" : identifier, result.status(), result.message());
     return result;
+  }
+
+  static String startText() {
+    return "👋 This is <b>ExecutionEngine</b>'s bot: positions, PnL, orders, account and the engine itself.\n\n"
+        + "Tap a section below. Commands that change something ask you to confirm first; trades stay typed: /buy and"
+        + " /sell. Send /menu to open this again.";
   }
 
   static String homeText() {
