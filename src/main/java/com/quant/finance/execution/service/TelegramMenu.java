@@ -5,6 +5,7 @@ import com.quant.finance.execution.dto.CommandResult;
 import com.quant.finance.execution.dto.TradeCommandDto;
 import com.quant.finance.execution.entity.OrderEntity;
 import com.quant.finance.execution.enums.BotCommand;
+import com.quant.finance.execution.model.Position;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -29,11 +30,12 @@ import org.telegram.telegrambots.meta.generics.TelegramClient;
 /**
  * /menu: every command as buttons, in one message that changes in place. Read-only commands run at once (their answer
  * arrives as the usual notification, and a short popup confirms the tap); commands that change something ask ✅ / ❌
- * first; "Cancel an order" lists the open orders to pick from. The ⚙️ Engine screen is {@link EngineControlMenu}.
+ * first; "Cancel an order" lists the open orders to pick from, "PnL for one position" the open positions. The ⚙️
+ * Engine screen is {@link EngineControlMenu}.
  * Trades (/buy, /sell) stay typed.
  *
  * <p>Callback data, all under {@value #PREFIX}: {@code home}, {@code cat:CATEGORY}, {@code run:COMMAND},
- * {@code ask:COMMAND[:ID]}, {@code ok:COMMAND:ID:EPOCH} and {@code pick:COMMAND}. A ✅ answers only for
+ * {@code ask:COMMAND[:ID]}, {@code ok:COMMAND:ID:EPOCH}, {@code pick:COMMAND} and {@code runid:COMMAND:ID}. A ✅ answers only for
  * {@link #CONFIRM_TTL} after its question was shown.
  */
 @Slf4j
@@ -47,6 +49,7 @@ public class TelegramMenu {
   static final String ASK = PREFIX + "ask:";
   static final String OK = PREFIX + "ok:";
   static final String PICK = PREFIX + "pick:";
+  static final String RUN_ID = PREFIX + "runid:";
   static final Duration CONFIRM_TTL = Duration.ofMinutes(2);
   static final int MAX_PICK = 20;
   private static final String NONE = "-";
@@ -57,6 +60,7 @@ public class TelegramMenu {
     SYNC_POSITIONS("🔁 Sync positions", BotCommand.SYNC_POSITIONS, Mode.RUN, null),
     PNL("💰 PnL", BotCommand.PNL, Mode.RUN, null),
     CANCEL_PNL("🔕 Stop PnL", BotCommand.CANCEL_PNL, Mode.RUN, null),
+    PNL_SINGLE("📍 PnL for one position", BotCommand.PNL_SINGLE, Mode.PICK_RUN, null),
     CLOSE_ALL("⚠️ Close all positions", BotCommand.CLOSE_ALL, Mode.ASK,
         "Sends a closing order for every open position."),
     OPEN_ORDERS("📋 Open orders", BotCommand.OPEN_ORDERS, Mode.RUN, null),
@@ -86,11 +90,17 @@ public class TelegramMenu {
     }
   }
 
-  enum Mode { RUN, ASK, PICK }
+  /** RUN: at once. ASK: after ✅. PICK: pick an item, then ✅. PICK_RUN: pick an item, then at once (read-only). */
+  enum Mode { RUN, ASK, PICK, PICK_RUN;
+
+    boolean asks() {
+      return this == ASK || this == PICK;
+    }
+  }
 
   enum Category {
     PORTFOLIO("📊 Portfolio", "Positions and PnL.",
-        List.of(Item.POSITIONS, Item.SYNC_POSITIONS, Item.PNL, Item.CANCEL_PNL, Item.CLOSE_ALL)),
+        List.of(Item.POSITIONS, Item.SYNC_POSITIONS, Item.PNL, Item.CANCEL_PNL, Item.PNL_SINGLE, Item.CLOSE_ALL)),
     ORDERS("📋 Orders", "Working orders.",
         List.of(Item.OPEN_ORDERS, Item.CANCEL_ORDER, Item.CANCEL_OPEN_ORDERS)),
     ACCOUNT("👤 Account", "Account summary and account updates from the broker.",
@@ -119,18 +129,21 @@ public class TelegramMenu {
   private final TelegramClient telegramClient;
   private final CommandDispatcher commandDispatcher;
   private final OrderService orderService;
+  private final PositionService positionService;
   private final Clock clock;
 
   @Autowired
-  public TelegramMenu(TelegramClient telegramClient, CommandDispatcher commandDispatcher, OrderService orderService) {
-    this(telegramClient, commandDispatcher, orderService, Clock.systemUTC());
+  public TelegramMenu(TelegramClient telegramClient, CommandDispatcher commandDispatcher, OrderService orderService,
+                      PositionService positionService) {
+    this(telegramClient, commandDispatcher, orderService, positionService, Clock.systemUTC());
   }
 
   TelegramMenu(TelegramClient telegramClient, CommandDispatcher commandDispatcher, OrderService orderService,
-                Clock clock) {
+               PositionService positionService, Clock clock) {
     this.telegramClient = telegramClient;
     this.commandDispatcher = commandDispatcher;
     this.orderService = orderService;
+    this.positionService = positionService;
     this.clock = clock;
   }
 
@@ -176,7 +189,15 @@ public class TelegramMenu {
     } else if (data.startsWith(OK)) {
       confirm(data.substring(OK.length()), screen, user);
     } else if (data.startsWith(PICK)) {
-      Item.of(data.substring(PICK.length())).filter(i -> i == Item.CANCEL_ORDER).ifPresent(i -> pickOrder(screen));
+      Item.of(data.substring(PICK.length())).ifPresent(i -> {
+        if (i == Item.CANCEL_ORDER) {
+          pickOrder(screen);
+        } else if (i == Item.PNL_SINGLE) {
+          pickPosition(screen);
+        }
+      });
+    } else if (data.startsWith(RUN_ID)) {
+      popup = runPicked(data.substring(RUN_ID.length()), screen.chatId, user);
     }
     answer(callback.getId(), popup);
   }
@@ -184,7 +205,7 @@ public class TelegramMenu {
   /** {@code ask:ITEM} or {@code ask:ITEM:ID}: the question, with ✅ carrying the time it was asked. */
   private void ask(String rest, Screen screen) {
     String[] parts = rest.split(":", 2);
-    Optional<Item> item = Item.of(parts[0]).filter(i -> i.mode != Mode.RUN);
+    Optional<Item> item = Item.of(parts[0]).filter(i -> i.mode.asks());
     if (item.isEmpty()) {
       return;
     }
@@ -205,7 +226,7 @@ public class TelegramMenu {
     if (parts.length != 3) {
       return;
     }
-    Optional<Item> item = Item.of(parts[0]).filter(i -> i.mode != Mode.RUN);
+    Optional<Item> item = Item.of(parts[0]).filter(i -> i.mode.asks());
     if (item.isEmpty()) {
       return;
     }
@@ -236,6 +257,47 @@ public class TelegramMenu {
         : "✖️ <b>Cancel which order?</b>" + (orders.size() > MAX_PICK
             ? "\nShowing " + MAX_PICK + " of " + orders.size() + "." : "");
     screen.show(text, markup(rows));
+  }
+
+  /** {@code PNL_SINGLE:CONID}: requests that position's PnL when it is still open; the popup says what happened. */
+  private String runPicked(String rest, long chatId, String user) {
+    String[] parts = rest.split(":");
+    if (parts.length != 2 || Item.of(parts[0]).filter(i -> i == Item.PNL_SINGLE).isEmpty()) {
+      return null;
+    }
+    Optional<Position> position = openPositions().stream()
+        .filter(p -> String.valueOf(p.getContractId()).equals(parts[1]))
+        .findFirst();
+    if (position.isEmpty()) {
+      return "That position is no longer open.";
+    }
+    return dispatch(Item.PNL_SINGLE, parts[1], chatId, user).message();
+  }
+
+  private void pickPosition(Screen screen) {
+    List<Position> positions = openPositions();
+    List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+    positions.stream().limit(MAX_PICK).forEach(p ->
+        rows.add(List.of(button(describe(p), RUN_ID + Item.PNL_SINGLE.name() + ":" + p.getContractId()))));
+    rows.add(List.of(back(Category.PORTFOLIO)));
+    String text = positions.isEmpty()
+        ? "📍 No open positions."
+        : "📍 <b>PnL for which position?</b>\nThe PnL is sent as a message." + (positions.size() > MAX_PICK
+            ? "\nShowing " + MAX_PICK + " of " + positions.size() + "." : "");
+    screen.show(text, markup(rows));
+  }
+
+  /** Positions with a quantity and a contract id, by symbol. */
+  private List<Position> openPositions() {
+    return positionService.getAll().stream()
+        .filter(p -> p.getContractId() != null && p.getQuantity() != null && p.getQuantity() != 0)
+        .sorted(java.util.Comparator.comparing(p -> String.valueOf(p.getSymbol())))
+        .toList();
+  }
+
+  static String describe(Position p) {
+    return p.getSymbol() + " · " + quantity(p.getQuantity())
+        + (p.getSecurityType() == null ? "" : " · " + p.getSecurityType());
   }
 
   private String describeOrder(String id) {
@@ -289,7 +351,7 @@ public class TelegramMenu {
         .map(i -> button(i.label, switch (i.mode) {
           case RUN -> RUN + i.name();
           case ASK -> ASK + i.name();
-          case PICK -> PICK + i.name();
+          case PICK, PICK_RUN -> PICK + i.name();
         }))
         .toList();
     List<List<InlineKeyboardButton>> rows = new ArrayList<>();

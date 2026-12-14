@@ -15,6 +15,7 @@ import com.quant.finance.execution.dto.CommandResult;
 import com.quant.finance.execution.dto.TradeCommandDto;
 import com.quant.finance.execution.entity.OrderEntity;
 import com.quant.finance.execution.enums.BotCommand;
+import com.quant.finance.execution.model.Position;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -37,8 +38,9 @@ class TelegramMenuTest {
   private final TelegramClient telegram = mock(TelegramClient.class);
   private final CommandDispatcher dispatcher = mock(CommandDispatcher.class);
   private final OrderService orders = mock(OrderService.class);
+  private final PositionService positions = mock(PositionService.class);
   private final TelegramMenu menu =
-      new TelegramMenu(telegram, dispatcher, orders, Clock.fixed(NOW, ZoneOffset.UTC));
+      new TelegramMenu(telegram, dispatcher, orders, positions, Clock.fixed(NOW, ZoneOffset.UTC));
 
   @Test
   void aCategoryShowsItsButtonsAndABackButton() throws Exception {
@@ -139,6 +141,45 @@ class TelegramMenuTest {
   }
 
   @Test
+  void pnlForOnePositionListsOpenPositionsAndRunsAtOnce() throws Exception {
+    when(positions.getAll()).thenReturn(List.of(position("MSFT", 2002, 5.0), position("AAPL", 1001, 100.0),
+        position("TSLA", 3003, 0.0)));
+
+    menu.onCallback(press(TelegramMenu.PICK + "PNL_SINGLE"), "telegram:1");
+
+    EditMessageText list = lastEdit();
+    assertThat(list.getReplyMarkup().getKeyboard()).extracting(row -> row.get(0).getText())
+        .containsExactly("AAPL · 100 · STK", "MSFT · 5 · STK", "⬅ Portfolio");
+    String aapl = list.getReplyMarkup().getKeyboard().get(0).get(0).getCallbackData();
+    assertThat(aapl).isEqualTo(TelegramMenu.RUN_ID + "PNL_SINGLE:1001");
+
+    when(dispatcher.dispatch(any())).thenReturn(CommandResult.accepted("📊 PnL Single will be sent", "t1"));
+    menu.onCallback(press(aapl), "telegram:1");
+
+    TradeCommandDto sent = sentCommand();
+    assertThat(sent.getCommand()).isEqualTo(BotCommand.PNL_SINGLE);
+    assertThat(sent.getIdentifier()).isEqualTo("1001");
+  }
+
+  @Test
+  void aClosedPositionIsNotRequested() throws Exception {
+    when(positions.getAll()).thenReturn(List.of(position("AAPL", 1001, 0.0)));
+
+    menu.onCallback(press(TelegramMenu.RUN_ID + "PNL_SINGLE:1001"), "telegram:1");
+    menu.onCallback(press(TelegramMenu.RUN_ID + "CANCEL_ORDER:1001"), "telegram:1");
+
+    verify(dispatcher, never()).dispatch(any());
+  }
+
+  @Test
+  void aPickOnlyCommandCannotBeAskedOrConfirmed() throws Exception {
+    menu.onCallback(press(TelegramMenu.ASK + "PNL_SINGLE:1001"), "telegram:1");
+    menu.onCallback(press(TelegramMenu.OK + "PNL_SINGLE:1001:" + NOW.getEpochSecond()), "telegram:1");
+
+    verify(dispatcher, never()).dispatch(any());
+  }
+
+  @Test
   void unknownButtonsDoNothing() throws Exception {
     menu.onCallback(press(TelegramMenu.RUN + "NOPE"), "telegram:1");
     menu.onCallback(press(TelegramMenu.OK + "BUY:-:" + NOW.getEpochSecond()), "telegram:1");
@@ -163,6 +204,10 @@ class TelegramMenuTest {
 
   private static List<String> data(InlineKeyboardMarkup markup) {
     return markup.getKeyboard().stream().flatMap(row -> row.stream().map(b -> b.getCallbackData())).toList();
+  }
+
+  private static Position position(String symbol, int contractId, double quantity) {
+    return Position.builder().symbol(symbol).contractId(contractId).securityType("STK").quantity(quantity).build();
   }
 
   private static OrderEntity order(int brokerOrderId, String symbol) {
