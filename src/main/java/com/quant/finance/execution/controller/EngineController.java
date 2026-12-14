@@ -59,4 +59,12 @@ public class EngineController {
     engineService.startEngine();
     return Map.of("message", "Starting " + engineService.getServiceName() + "...");
   }
+
+  /** Starts the deploy unit (pull main, build, restart if anything changed); its output is in journalctl. */
+  @PostMapping("/engine/deploy")
+  public Map<String, String> deploy() {
+    engineService.deployEngine();
+    return Map.of("message", "Deploying latest main via " + engineService.getDeployServiceName()
+        + ": pull, build, restart if anything changed...");
+  }
 }

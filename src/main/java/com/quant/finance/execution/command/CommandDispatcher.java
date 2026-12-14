@@ -105,6 +105,10 @@ public class CommandDispatcher {
           engineService.startEngine();
           yield CommandResult.accepted("Starting Engine...", traceId);
         }
+        case DEPLOY_ENGINE -> {
+          engineService.deployEngine();
+          yield CommandResult.accepted("🚀 Deploying latest main: pull, build, restart if anything changed...", traceId);
+        }
         case UNKNOWN -> {
           String message = "Unknown command : " + commandDto.getCommand();
           log.warn(message);

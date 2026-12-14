@@ -56,6 +56,15 @@ class TradeControllerTest {
   }
 
   @Test
+  void userMayNotDeployTheEngine() {
+    login("alice", "USER");
+
+    assertThat(controller.executeCommand(command(BotCommand.DEPLOY_ENGINE)).getStatusCode())
+        .isEqualTo(HttpStatus.FORBIDDEN);
+    verify(dispatcher, never()).dispatch(any());
+  }
+
+  @Test
   void refusalIs422AndTheCallerIsRecorded() {
     login("alice", "USER");
     when(dispatcher.dispatch(any())).thenReturn(CommandResult.rejected("❌ no", "t1"));

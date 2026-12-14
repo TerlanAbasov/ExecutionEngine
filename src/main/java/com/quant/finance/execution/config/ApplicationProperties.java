@@ -82,6 +82,8 @@ public class ApplicationProperties {
   public static class Engine {
     /** systemd unit restarted/stopped/started by the engine commands. */
     private String serviceName = "execution-engine";
+    /** Oneshot systemd unit that runs deploy.sh (pull main, build, restart); started by the deploy command. */
+    private String deployServiceName = "deploy-execution-engine";
   }
 
   @Getter
