@@ -96,6 +96,20 @@ class LiveBarFeedTest {
   }
 
   @Test
+  void aRestartCancelsTheStreamAndOpensItAgainAtOnce() {
+    streaming(bar("2026-12-07T15:00:00Z", 100), "AAPL");
+    int first = ids.get("AAPL@1Min");
+
+    feed.restart("AAPL", BarSize.MIN1, "admin");
+
+    verify(marketData).cancelStream(first);
+    verify(marketData, times(2)).openStream(eq("AAPL"), eq(BarSize.MIN1), any());
+    assertThat(feed.subscriptions().streams().get(0).state()).isEqualTo("OPENING");
+    assertThatThrownBy(() -> feed.restart("MSFT", BarSize.MIN1, "admin"))
+        .hasMessageContaining("MSFT is not subscribed at 1Min");
+  }
+
+  @Test
   void aStreamStartsFromItsNewestHistoryBarAndSaysItIsStreaming() {
     feed.replaceSubscriptions(BarSize.MIN1, List.of("AAPL"), "test");
     feed.reconcile();

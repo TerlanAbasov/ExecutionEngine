@@ -219,6 +219,34 @@ public class LiveBarFeed {
     }
   }
 
+  /**
+   * Cancels the subscribed stream of {@code symbol} at {@code size} and opens it again at once, without the usual
+   * retry wait: a manual repair for a stream that looks stuck. The client sees "subscribed" when it is back and
+   * fills the gap from /bars. 404 when the symbol is not subscribed at that size.
+   */
+  public String restart(String symbol, BarSize size, String user) {
+    Key key = new Key(symbol, size);
+    int cancel = -1;
+    synchronized (lock) {
+      if (!desiredKeys().contains(key)) {
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+            symbol + " is not subscribed at " + size.label + "; only subscribed streams can be restarted.");
+      }
+      Stream stream = streams.remove(key);
+      if (stream != null) {
+        stream.fail("restarted by " + user);
+        cancel = stream.requestId;
+      }
+      retries.remove(key);
+    }
+    if (cancel >= 0) {
+      marketData.cancelStream(cancel);
+    }
+    log.info("Live bar feed: {} restarted by {}", key, user);
+    reconcile();
+    return "Restarting the IB stream of " + symbol + " at " + size.label + ".";
+  }
+
   /** What is asked for, what is streaming and why the rest is not. */
   public MarketSubscriptionsDto subscriptions() {
     synchronized (lock) {
@@ -491,7 +519,7 @@ public class LiveBarFeed {
     return live.stream().filter(s -> !s.lastUpdateAt.isAfter(cutoff)).toList();
   }
 
-  static boolean isRegularHours(Instant now) {
+  public static boolean isRegularHours(Instant now) {
     ZonedDateTime newYork = now.atZone(IbMarketDataService.NEW_YORK);
     DayOfWeek day = newYork.getDayOfWeek();
     LocalTime time = newYork.toLocalTime();

@@ -109,7 +109,7 @@ class EngineControlMenuTest {
 
     ArgumentCaptor<SetMyCommands> set = ArgumentCaptor.forClass(SetMyCommands.class);
     verify(telegram).execute(set.capture());
-    assertThat(set.getValue().getCommands()).extracting(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand).containsExactly("positions", "start", "menu", "control");
+    assertThat(set.getValue().getCommands()).extracting(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand).containsExactly("positions", "start", "menu", "control", "streams");
   }
 
   @Test
@@ -119,7 +119,8 @@ class EngineControlMenuTest {
         .thenReturn(new ArrayList<>(List.of(
             new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("start", "Start"),
             new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("control", "Buttons"),
-            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("menu", "Menu"))));
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("menu", "Menu"),
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("streams", "Streams"))));
 
     menu.registerCommand();
 

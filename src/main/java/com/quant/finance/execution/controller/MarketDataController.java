@@ -12,12 +12,14 @@ import jakarta.validation.Valid;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -69,6 +71,16 @@ public class MarketDataController {
     BarSize size = BarSize.from(timeframe);
     List<String> symbols = request.symbols().stream().map(MarketDataController::symbol).distinct().toList();
     return feed.replaceSubscriptions(size, symbols, Roles.currentUsername());
+  }
+
+  /**
+   * Cancels one subscribed stream and opens it again at once (a manual repair). 404 when the symbol is not
+   * subscribed at that timeframe. SERVICE or ADMIN (SecurityConfig).
+   */
+  @PostMapping("/subscriptions/{timeframe}/{symbol}/restart")
+  public Map<String, String> restart(@PathVariable String timeframe, @PathVariable String symbol) {
+    BarSize size = BarSize.from(timeframe);
+    return Map.of("message", feed.restart(symbol(symbol), size, Roles.currentUsername()));
   }
 
   /**

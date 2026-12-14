@@ -31,6 +31,7 @@ public class TelegramBotHandler
   private final TelegramClient telegramClient;
   private final EngineControlMenu engineControlMenu;
   private final TelegramMenu telegramMenu;
+  private final LiveStreamsMenu liveStreamsMenu;
 
   @PostConstruct
   public void init() {
@@ -85,6 +86,11 @@ public class TelegramBotHandler
         telegramMenu.show(chatId, TelegramMenu.startText());
         return;
       }
+      if (isCommand(text, "/streams")) {
+        log.info("AUDIT user={} /streams", user);
+        liveStreamsMenu.show(chatId);
+        return;
+      }
       if (isCommand(text, "/menu")) {
         log.info("AUDIT user={} /menu", user);
         telegramMenu.show(chatId);
@@ -112,7 +118,8 @@ public class TelegramBotHandler
   private void onCallback(CallbackQuery callback) {
     String data = callback.getData();
     boolean engineMenu = EngineControlMenu.isMenuCallback(data);
-    if (!engineMenu && !TelegramMenu.isMenuCallback(data) || callback.getMessage() == null) {
+    boolean streamsMenu = LiveStreamsMenu.isMenuCallback(data);
+    if (!engineMenu && !streamsMenu && !TelegramMenu.isMenuCallback(data) || callback.getMessage() == null) {
       return;
     }
     Long chatId = callback.getMessage().getChatId();
@@ -126,6 +133,8 @@ public class TelegramBotHandler
       log.info("AUDIT user={} pressed {}", user, callback.getData());
       if (engineMenu) {
         engineControlMenu.onCallback(callback, user);
+      } else if (streamsMenu) {
+        liveStreamsMenu.onCallback(callback, user);
       } else {
         telegramMenu.onCallback(callback, user);
       }
