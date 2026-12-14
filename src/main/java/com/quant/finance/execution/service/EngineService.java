@@ -13,7 +13,9 @@ import org.springframework.stereotype.Service;
 
 /**
  * Restarts, stops and starts this app's systemd unit (application.engine.service-name, default execution-engine).
- * Needs a sudoers rule allowing "systemctl restart|stop|start &lt;unit&gt;" for the service user. Each call runs in the
+ * Needs a passwordless sudoers rule for the service user (app on the VPS), in /etc/sudoers.d/execution-engine:
+ * {@code app ALL=(root) NOPASSWD: /usr/bin/systemctl restart execution-engine,
+ * /usr/bin/systemctl stop execution-engine, /usr/bin/systemctl start execution-engine}. Each call runs in the
  * background: restart and stop end this process, so the caller is answered before systemctl runs.
  */
 @Slf4j
@@ -61,7 +63,8 @@ public class EngineService {
     try {
       // give the HTTP/Telegram reply a moment to go out before systemd stops this process
       Thread.sleep(1000);
-      ProcessBuilder pb = new ProcessBuilder("sudo", "systemctl", action, unit);
+      // -n: never prompt for a password; fail at once if the sudoers rule is missing
+      ProcessBuilder pb = new ProcessBuilder("sudo", "-n", "/usr/bin/systemctl", action, unit);
       pb.redirectErrorStream(true);
       Process process = pb.start();
       try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
