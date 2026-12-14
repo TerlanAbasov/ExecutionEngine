@@ -184,62 +184,92 @@ class IbMarketDataServiceTest {
     assertThat(service.onError(12345, 201, "Order rejected")).isFalse();
   }
 
-  @Test
-  void liveBarsSubscribeOnceThenFollowUpdates() {
-    int[] liveId = {0};
-    onHistoricalRequest((id, end) -> {
-      liveId[0] = id;
-      service.onHistoricalData(id, bar(epoch("2026-12-07T14:58:00Z"), 100));
-      service.onHistoricalData(id, bar(epoch("2026-12-07T14:59:00Z"), 101));
-      service.onHistoricalDataEnd(id);
-    });
+  /** Records what a stream reports. */
+  private static final class Recorder implements IbMarketDataService.StreamListener {
+    final List<MarketBar> bars = new ArrayList<>();
+    int ready;
+    final List<MarketDataException> failures = new ArrayList<>();
 
-    assertThat(service.liveBars("AAPL", BarSize.MIN1, 1)).hasSize(2);
+    @Override
+    public void onBar(MarketBar bar) {
+      bars.add(bar);
+    }
 
-    service.onHistoricalDataUpdate(liveId[0], bar(epoch("2026-12-07T14:59:00Z"), 102)); // forming bar again
-    service.onHistoricalDataUpdate(liveId[0], bar(epoch("2026-12-07T15:00:00Z"), 103)); // a new bar
-    List<MarketBar> bars = service.liveBars("AAPL", BarSize.MIN1, 1);
+    @Override
+    public void onReady() {
+      ready++;
+    }
 
-    assertThat(bars).extracting(MarketBar::close).containsExactly(100.0, 102.0, 103.0);
-    verify(socket, times(1)).reqHistoricalData(anyInt(), any(), eq(""), eq("2 D"), eq("1 min"), eq("TRADES"),
-        eq(0), eq(2), eq(true), any());
+    @Override
+    public void onFailure(MarketDataException failure) {
+      failures.add(failure);
+    }
   }
 
   @Test
-  void aLongerLookbackThanTheStreamIsBackfilled() {
-    List<Boolean> keepUpToDate = new ArrayList<>();
-    doAnswer(inv -> {
-      int id = inv.getArgument(0);
-      keepUpToDate.add(inv.getArgument(8));
-      service.onHistoricalData(id, bar(epoch(inv.<Boolean>getArgument(8)
-          ? "2026-12-07T14:59:00Z" : "2026-12-03T15:00:00Z"), 100));
-      service.onHistoricalDataEnd(id);
-      return null;
-    }).when(socket).reqHistoricalData(anyInt(), any(), anyString(), anyString(), anyString(), anyString(), anyInt(),
-        anyInt(), anyBoolean(), any());
+  void aStreamAsksForKeepUpToDateAndPassesEveryBarOn() {
+    Recorder recorder = new Recorder();
+    int id = service.openStream("AAPL", BarSize.MIN1, recorder);
 
-    List<MarketBar> bars = service.liveBars("AAPL", BarSize.MIN1, 5);
+    verify(socket).reqHistoricalData(eq(id), any(), eq(""), eq("1 D"), eq("1 min"), eq("TRADES"), eq(0), eq(2),
+        eq(true), any());
+    service.onHistoricalData(id, bar(epoch("2026-12-07T14:59:00Z"), 100));
+    service.onHistoricalDataEnd(id);
+    service.onHistoricalDataUpdate(id, bar(epoch("2026-12-07T15:00:00Z"), 101));
 
-    // one stream (2 days) plus one historical request per weekday in the 3 days before it
-    assertThat(keepUpToDate.get(0)).isTrue();
-    assertThat(keepUpToDate.subList(1, keepUpToDate.size())).containsOnly(false);
-    assertThat(bars).extracting(MarketBar::time)
-        .containsExactly(Instant.parse("2026-12-03T15:00:00Z"), Instant.parse("2026-12-07T14:59:00Z"));
+    assertThat(recorder.bars).extracting(MarketBar::close).containsExactly(100.0, 101.0);
+    assertThat(recorder.ready).isEqualTo(1);
   }
 
   @Test
-  void aLostConnectionDropsStreamsSoTheNextReadResubscribes() {
-    onHistoricalRequest((id, end) -> {
-      service.onHistoricalData(id, bar(epoch("2026-12-07T14:59:00Z"), 100));
-      service.onHistoricalDataEnd(id);
-    });
-    service.liveBars("AAPL", BarSize.MIN1, 1);
+  void aStreamErrorIsReportedOnceAndNotTreatedAsAnOrderError() {
+    Recorder recorder = new Recorder();
+    int id = service.openStream("AAPL", BarSize.MIN1, recorder);
+
+    assertThat(service.onError(id, 162, "Historical Market Data Service error message:API scanner subscription"))
+        .isTrue();
+    service.onHistoricalDataUpdate(id, bar(epoch("2026-12-07T15:00:00Z"), 101));
+
+    assertThat(recorder.failures).hasSize(1);
+    assertThat(recorder.bars).isEmpty();
+    assertThat(service.onError(id, 162, "late")).isFalse(); // no longer ours: it failed, it was not cancelled
+  }
+
+  @Test
+  void aLostConnectionFailsEveryStream() {
+    Recorder first = new Recorder();
+    Recorder second = new Recorder();
+    service.openStream("AAPL", BarSize.MIN1, first);
+    service.openStream("MSFT", BarSize.DAY1, second);
 
     service.onConnectionLost("test");
-    service.liveBars("AAPL", BarSize.MIN1, 1);
 
-    verify(socket, times(2)).reqHistoricalData(anyInt(), any(), eq(""), anyString(), anyString(), anyString(),
-        anyInt(), anyInt(), eq(true), any());
+    assertThat(first.failures).hasSize(1);
+    assertThat(second.failures).hasSize(1);
+    assertThat(first.failures.get(0).getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+  }
+
+  @Test
+  void aCancelledStreamIsStoppedAtIbAndItsLateAnswersIgnored() {
+    Recorder recorder = new Recorder();
+    int id = service.openStream("AAPL", BarSize.MIN1, recorder);
+
+    service.cancelStream(id);
+    service.onHistoricalDataUpdate(id, bar(epoch("2026-12-07T15:00:00Z"), 101));
+
+    verify(socket).cancelHistoricalData(id);
+    assertThat(recorder.bars).isEmpty();
+    assertThat(service.onError(id, 366, "No historical data query found")).isTrue(); // retired, not an order's
+  }
+
+  @Test
+  void aStreamCannotOpenWhileDisconnected() {
+    when(ibClient.isConnected()).thenReturn(false);
+
+    assertThatThrownBy(() -> service.openStream("AAPL", BarSize.MIN1, new Recorder()))
+        .isInstanceOf(MarketDataException.class);
+    verify(socket, never()).reqHistoricalData(anyInt(), any(), anyString(), anyString(), anyString(), anyString(),
+        anyInt(), anyInt(), anyBoolean(), any());
   }
 
   @Test

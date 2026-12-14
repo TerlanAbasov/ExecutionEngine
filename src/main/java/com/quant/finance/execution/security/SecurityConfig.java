@@ -58,6 +58,7 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.POST, "/api/v1/trades/command").hasAnyRole(SERVICE, USER, ADMIN)
             .requestMatchers(HttpMethod.GET, "/api/v1/engine/status").hasAnyRole(SERVICE, USER, ADMIN)
             .requestMatchers(HttpMethod.GET, "/api/v1/market-data/**").hasAnyRole(SERVICE, USER, ADMIN)
+            .requestMatchers(HttpMethod.PUT, "/api/v1/market-data/subscriptions/**").hasAnyRole(SERVICE, ADMIN)
 
             .requestMatchers(HttpMethod.GET, "/api/v1/strategies/**", "/api/v1/kill-switches/**")
             .hasAnyRole(USER, ADMIN)

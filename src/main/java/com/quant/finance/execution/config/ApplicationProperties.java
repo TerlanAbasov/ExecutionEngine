@@ -37,10 +37,21 @@ public class ApplicationProperties {
     private int pacingRetries = 2;
     /** Widest from/to range one /bars call may ask for at 1Min (one IB request per day of it). */
     private int maxIntradayDaysPerCall = 10;
-    /** Days of 1Min bars a live subscription streams; anything older is backfilled with historical requests. */
-    private int liveIntradaySubscriptionDays = 2;
-    /** A live subscription nobody read for this long is cancelled. */
-    private int liveIdleMinutes = 30;
+    /** Most streams open at once (one IB market data line each); keep it below the account's line limit. */
+    private int maxStreams = 50;
+    /** A forming bar counts as closed this long after its end when IB sent no newer bar by then. */
+    private int closeGraceSeconds = 2;
+    /** Feed events kept for replay to a client that reconnects (Last-Event-ID). */
+    private int replayBufferEvents = 20_000;
+    /** With no client on the feed for this long, the subscriptions lapse and the streams are cancelled. */
+    private int leaseGraceSeconds = 300;
+    /** During regular hours, a stream with no update for this long while others are updating is restarted. */
+    private int staleAfterSeconds = 300;
+    /** A stream's last price stands in for a snapshot while it is at most this old. */
+    private int streamPriceMaxAgeSeconds = 60;
+    /** First wait before reopening a failed stream; doubles on each failure up to resubscribeMaxDelaySeconds. */
+    private int resubscribeDelaySeconds = 5;
+    private int resubscribeMaxDelaySeconds = 600;
   }
 
   /**

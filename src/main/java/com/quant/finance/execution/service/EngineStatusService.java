@@ -2,6 +2,7 @@ package com.quant.finance.execution.service;
 
 import com.quant.finance.execution.client.IBClient;
 import com.quant.finance.execution.config.ApplicationProperties;
+import com.quant.finance.execution.marketdata.LiveBarFeed;
 import com.quant.finance.execution.dto.api.EngineStatusDto;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,6 +21,7 @@ public class EngineStatusService {
   private final EngineService engineService;
   private final PositionService positionService;
   private final KillSwitchGuard killSwitchGuard;
+  private final LiveBarFeed liveBarFeed;
   @Lazy
   @Autowired
   private IBClient ibClient;
@@ -30,7 +32,8 @@ public class EngineStatusService {
     Instant startedAt = engineService.getStartedAt();
     return new EngineStatusDto(isConnected(), gateway.getHost(), gateway.getPort(), gateway.getId(),
         properties.getAccount().getId(), startedAt, Duration.between(startedAt, Instant.now()).toSeconds(),
-        engineService.getServiceName(), positionService.getAll().size(), !blocking.isEmpty(), blocking, user, roles);
+        engineService.getServiceName(), positionService.getAll().size(), !blocking.isEmpty(), blocking, user, roles,
+        liveBarFeed.openStreams(), liveBarFeed.maxStreams());
   }
 
   private boolean isConnected() {

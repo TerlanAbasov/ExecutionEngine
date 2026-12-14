@@ -39,10 +39,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
- * IB market data for DecisionEngine: historical bars (chunked and paced), live bars from keepUpToDate subscriptions
- * held in memory, and latest prices from snapshots. IB answers on its reader thread through EWrapperImpl, which
- * hands every market-data callback to the on* methods here; the requesting thread waits on a future keyed by the
- * request id.
+ * IB market data for DecisionEngine: historical bars (chunked and paced), keepUpToDate bar streams (opened for
+ * {@link LiveBarFeed}, which turns them into closed bars) and latest prices from snapshots. IB answers on its reader
+ * thread through EWrapperImpl, which hands every market-data callback to the on* methods here; a requesting thread
+ * waits on a future keyed by the request id, a stream's callbacks go straight to its {@link StreamListener}.
  */
 @Slf4j
 @Service
@@ -69,9 +69,7 @@ public class IbMarketDataService {
   private final IbPacer pacer;
 
   private final Map<Integer, HistoricalRequest> historical = new ConcurrentHashMap<>();
-  private final Map<Integer, LiveSubscription> liveById = new ConcurrentHashMap<>();
-  private final Map<String, LiveSubscription> liveByKey = new ConcurrentHashMap<>();
-  private final Map<String, Object> liveLocks = new ConcurrentHashMap<>();
+  private final Map<Integer, StreamListener> streams = new ConcurrentHashMap<>();
   private final Map<Integer, SnapshotRequest> snapshots = new ConcurrentHashMap<>();
   /** Ids this service gave up on (timed out, cancelled): IB's late answers to them are ignored, not reported. */
   private final Map<Integer, Instant> retired = new ConcurrentHashMap<>();
@@ -93,6 +91,22 @@ public class IbMarketDataService {
         clock, sleeper);
   }
 
+  /**
+   * What a keepUpToDate stream reports. Called on IB's reader thread, which also carries every order callback: an
+   * implementation must return at once (no I/O, no waiting).
+   */
+  public interface StreamListener {
+
+    /** A bar of the initial history, then every update: the forming bar again (same time) or a new one. */
+    void onBar(MarketBar bar);
+
+    /** The initial history is complete; updates follow. */
+    void onReady();
+
+    /** The stream is gone (IB error or lost connection); no more calls follow. */
+    void onFailure(MarketDataException failure);
+  }
+
   // ---------------------------------------------------------------- API
 
   /** Bars with {@code from <= time < to}, oldest first. At 1Min one call spans at most maxIntradayDaysPerCall. */
@@ -112,33 +126,39 @@ public class IbMarketDataService {
   }
 
   /**
-   * The symbol's bars over the last {@code lookbackDays}, oldest first; the newest may still be forming. The
-   * first call opens a keepUpToDate subscription (and backfills what it doesn't stream); later calls are served
-   * from memory.
+   * Opens a keepUpToDate stream of {@code symbol}'s bars: it starts with {@link BarSize#streamDuration} of history,
+   * then follows the forming bar. Waits for the pacer, not for IB's answer, which arrives through {@code listener}.
+   *
+   * @return the stream's request id, for {@link #cancelStream(int)}
    */
-  public List<MarketBar> liveBars(String symbol, BarSize size, int lookbackDays) {
-    if (lookbackDays < 1 || lookbackDays > 3650) {
-      throw new IllegalArgumentException("lookbackDays must be between 1 and 3650");
-    }
+  public int openStream(String symbol, BarSize size, StreamListener listener) {
     requireConnected();
-    Instant now = clock.instant();
-    Duration lookback = Duration.ofDays(lookbackDays);
-    Instant windowStart = now.minus(lookback);
-    String key = key(symbol, size);
-    synchronized (liveLocks.computeIfAbsent(key, k -> new Object())) {
-      LiveSubscription live = liveByKey.get(key);
-      if (live == null || live.isBroken()) {
-        if (live != null) {
-          drop(live, false);
-        }
-        live = subscribe(symbol, size, lookback, now);
+    awaitPacer();
+    int id = EngineUtil.nextRequestId();
+    streams.put(id, listener);
+    try {
+      socket().reqHistoricalData(id, contract(symbol), "", size.streamDuration, size.ibSetting, "TRADES",
+          config.isUseRth() ? 1 : 0, FORMAT_DATE_EPOCH, true, Collections.emptyList());
+    } catch (RuntimeException e) {
+      streams.remove(id);
+      throw e;
+    }
+    log.info("IB stream of {} @ {} requested (requestId={}, {})", symbol, size.label, id, size.streamDuration);
+    return id;
+  }
+
+  /** Stops a stream; IB's late answers to it are ignored. Does nothing for an unknown or failed stream. */
+  public void cancelStream(int requestId) {
+    if (streams.remove(requestId) == null) {
+      return;
+    }
+    retire(requestId);
+    if (isConnected()) {
+      try {
+        socket().cancelHistoricalData(requestId);
+      } catch (RuntimeException e) {
+        log.warn("Could not cancel IB stream {}: {}", requestId, e.getMessage());
       }
-      Instant coveredFrom = live.coveredFrom();
-      if (windowStart.isBefore(coveredFrom)) {
-        live.putAll(fetch(contract(symbol), size, windowStart, coveredFrom));
-        live.coveredFrom(windowStart);
-      }
-      return live.read(windowStart, lookback, now);
     }
   }
 
@@ -195,8 +215,8 @@ public class IbMarketDataService {
 
   public void onHistoricalData(int requestId, Bar bar) {
     HistoricalRequest request = historical.get(requestId);
-    LiveSubscription live = request == null ? liveById.get(requestId) : null;
-    if (request == null && live == null) {
+    StreamListener stream = request == null ? streams.get(requestId) : null;
+    if (request == null && stream == null) {
       return;
     }
     MarketBar parsed = toMarketBar(requestId, bar);
@@ -206,7 +226,7 @@ public class IbMarketDataService {
     if (request != null) {
       request.bars.add(parsed);
     } else {
-      live.put(parsed);
+      stream.onBar(parsed);
     }
   }
 
@@ -216,21 +236,19 @@ public class IbMarketDataService {
       request.done.complete(List.copyOf(request.bars));
       return;
     }
-    LiveSubscription live = liveById.get(requestId);
-    if (live != null) {
-      live.ready.complete(null);
+    StreamListener stream = streams.get(requestId);
+    if (stream != null) {
+      stream.onReady();
     }
   }
 
   /** keepUpToDate: the forming bar again (same time) or a new one. */
   public void onHistoricalDataUpdate(int requestId, Bar bar) {
-    LiveSubscription live = liveById.get(requestId);
-    if (live != null) {
+    StreamListener stream = streams.get(requestId);
+    if (stream != null) {
       MarketBar parsed = toMarketBar(requestId, bar);
       if (parsed != null) {
-        live.put(parsed);
-        log.info("Live bar {} @ {} (request {}): time={} O={} H={} L={} C={} V={}", live.symbol, live.size.label,
-            requestId, parsed.time(), parsed.open(), parsed.high(), parsed.low(), parsed.close(), parsed.volume());
+        stream.onBar(parsed);
       }
     }
   }
@@ -259,9 +277,9 @@ public class IbMarketDataService {
       return false;
     }
     HistoricalRequest request = historical.get(id);
-    LiveSubscription live = liveById.get(id);
+    StreamListener stream = streams.get(id);
     SnapshotRequest snapshot = snapshots.get(id);
-    if (request == null && live == null && snapshot == null) {
+    if (request == null && stream == null && snapshot == null) {
       if (retired.containsKey(id)) {
         log.debug("IB answered retired market-data request {}: {} {}", id, code, message);
         return true;
@@ -279,12 +297,9 @@ public class IbMarketDataService {
         request.done.completeExceptionally(toException(code, message));
       }
     }
-    if (live != null) {
-      MarketDataException failure = toException(code, message);
-      if (!live.ready.completeExceptionally(failure)) {
-        log.warn("Live bars for {} @ {} stopped: {} {}", live.symbol, live.size.label, code, message);
-        live.markBroken();
-      }
+    if (stream != null && streams.remove(id, stream)) {
+      log.warn("IB stream {} stopped: {} {}", id, code, message);
+      stream.onFailure(toException(code, message));
     }
     if (snapshot != null) {
       snapshot.error = code + " " + message;
@@ -295,35 +310,26 @@ public class IbMarketDataService {
 
   /** The gateway connection dropped (or came back without its data): every open request and stream is gone. */
   public void onConnectionLost(String reason) {
-    if (historical.isEmpty() && liveByKey.isEmpty() && snapshots.isEmpty()) {
+    if (historical.isEmpty() && streams.isEmpty() && snapshots.isEmpty()) {
       return;
     }
-    log.warn("IB connection lost ({}): failing {} historical request(s), dropping {} live stream(s)",
-        reason, historical.size(), liveByKey.size());
+    log.warn("IB connection lost ({}): failing {} historical request(s), dropping {} stream(s)",
+        reason, historical.size(), streams.size());
     MarketDataException failure =
         new MarketDataException(HttpStatus.SERVICE_UNAVAILABLE, "IB connection lost: " + reason);
     historical.values().forEach(request -> request.done.completeExceptionally(failure));
     snapshots.values().forEach(snapshot -> snapshot.done.complete(null));
-    for (LiveSubscription live : liveByKey.values()) {
-      live.markBroken();
-      live.ready.completeExceptionally(failure);
+    for (Integer id : List.copyOf(streams.keySet())) {
+      StreamListener stream = streams.remove(id);
+      if (stream != null) {
+        stream.onFailure(failure);
+      }
     }
-    liveByKey.clear();
-    liveById.clear();
   }
 
   @Scheduled(fixedDelay = 60_000)
-  public void evictIdleSubscriptions() {
-    Instant now = clock.instant();
-    Instant idleCutoff = now.minus(Duration.ofMinutes(config.getLiveIdleMinutes()));
-    for (LiveSubscription live : List.copyOf(liveByKey.values())) {
-      if (live.isBroken() || live.lastRead().isBefore(idleCutoff)) {
-        log.info("Live bars for {} @ {}: {} — cancelling", live.symbol, live.size.label,
-            live.isBroken() ? "broken" : "unused");
-        drop(live, true);
-      }
-    }
-    retired.values().removeIf(at -> at.isBefore(now.minus(RETIRED_ID_MEMORY)));
+  public void forgetRetiredIds() {
+    retired.values().removeIf(at -> at.isBefore(clock.instant().minus(RETIRED_ID_MEMORY)));
   }
 
   // ---------------------------------------------------------------- internals
@@ -385,41 +391,6 @@ public class IbMarketDataService {
     }
   }
 
-  private LiveSubscription subscribe(String symbol, BarSize size, Duration lookback, Instant now) {
-    Duration streamed = size == BarSize.MIN1
-        ? Duration.ofDays(Math.max(1, config.getLiveIntradaySubscriptionDays()))
-        : lookback;
-    String duration = size == BarSize.MIN1 ? streamed.toDays() + " D" : dailyDuration(now.minus(lookback), now);
-    awaitPacer();
-    int id = EngineUtil.nextRequestId();
-    LiveSubscription live = new LiveSubscription(symbol, size, id, now.minus(streamed), now);
-    liveById.put(id, live);
-    try {
-      socket().reqHistoricalData(id, contract(symbol), "", duration, size.ibSetting, "TRADES",
-          config.isUseRth() ? 1 : 0, FORMAT_DATE_EPOCH, true, Collections.emptyList());
-      await(live.ready, id, "live bars for " + symbol);
-    } catch (RuntimeException e) {
-      liveById.remove(id);
-      throw e;
-    }
-    liveByKey.put(key(symbol, size), live);
-    log.info("Live bars for {} @ {} streaming (requestId={}, {})", symbol, size.label, id, duration);
-    return live;
-  }
-
-  private void drop(LiveSubscription live, boolean cancel) {
-    liveByKey.remove(key(live.symbol, live.size), live);
-    liveById.remove(live.requestId);
-    if (cancel && !live.isBroken() && isConnected()) {
-      retire(live.requestId);
-      try {
-        socket().cancelHistoricalData(live.requestId);
-      } catch (RuntimeException e) {
-        log.warn("Could not cancel live bars for {}: {}", live.symbol, e.getMessage());
-      }
-    }
-  }
-
   /** Waits for IB's answer; on timeout cancels the request. */
   private <T> T await(CompletableFuture<T> future, int requestId, String what) {
     try {
@@ -478,10 +449,6 @@ public class IbMarketDataService {
 
   private Contract contract(String symbol) {
     return contractService.buildContract(symbol, Types.SecType.STK);
-  }
-
-  private static String key(String symbol, BarSize size) {
-    return symbol + "|" + size;
   }
 
   /** IB's duration string for daily bars covering {@code from..to}: days up to a year, whole years beyond. */
