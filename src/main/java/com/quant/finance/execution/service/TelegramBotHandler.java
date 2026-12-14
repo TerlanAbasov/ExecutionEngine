@@ -15,6 +15,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.telegram.telegrambots.longpolling.starter.SpringLongPollingBot;
 import org.telegram.telegrambots.longpolling.util.LongPollingSingleThreadUpdateConsumer;
+import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.generics.TelegramClient;
 
@@ -28,6 +29,7 @@ public class TelegramBotHandler
   private final CommandParser commandParser;
   private final CommandDispatcher commandDispatcher;
   private final TelegramClient telegramClient;
+  private final EngineControlMenu engineControlMenu;
 
   @PostConstruct
   public void init() {
@@ -52,6 +54,10 @@ public class TelegramBotHandler
 
   @Override
   public void consume(Update update) {
+    if (update.hasCallbackQuery()) {
+      onCallback(update.getCallbackQuery());
+      return;
+    }
     if (!update.hasMessage() || !update.getMessage().hasText()) {
       return;
     }
@@ -68,6 +74,11 @@ public class TelegramBotHandler
 
     String user = "telegram:" + chatId;
     try (MDC.MDCCloseable ignored = MDC.putCloseable(UserLoggingFilter.MDC_KEY, user)) {
+      if (isControlCommand(text)) {
+        log.info("AUDIT user={} /control menu", user);
+        engineControlMenu.show(chatId);
+        return;
+      }
       TradeCommandDto cmd = commandParser.parse(text, chatId);
       cmd.setRequestedBy(user);
 
@@ -77,6 +88,30 @@ public class TelegramBotHandler
       } else {
         log.error(cmd.toString());
       }
+    }
+  }
+
+  /** /control or /control@ThisBot. */
+  private static boolean isControlCommand(String text) {
+    String head = text.trim().split("\\s+")[0].toLowerCase();
+    return head.equals("/control") || head.startsWith("/control@");
+  }
+
+  /** A press of an inline button: only from the configured chat, like typed commands. */
+  private void onCallback(CallbackQuery callback) {
+    if (!EngineControlMenu.isMenuCallback(callback.getData()) || callback.getMessage() == null) {
+      return;
+    }
+    Long chatId = callback.getMessage().getChatId();
+    String allowedChatId = properties.getClient().getTelegram().getChatId();
+    String user = "telegram:" + (callback.getFrom() == null ? chatId : callback.getFrom().getId());
+    if (allowedChatId == null || !allowedChatId.equals(String.valueOf(chatId))) {
+      log.warn("AUDIT user={} refused: button pressed outside the configured chat {}", user, chatId);
+      return;
+    }
+    try (MDC.MDCCloseable ignored = MDC.putCloseable(UserLoggingFilter.MDC_KEY, user)) {
+      log.info("AUDIT user={} pressed {}", user, callback.getData());
+      engineControlMenu.onCallback(callback, user);
     }
   }
 }
