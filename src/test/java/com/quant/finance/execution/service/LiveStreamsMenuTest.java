@@ -67,6 +67,14 @@ class LiveStreamsMenuTest {
   }
 
   @Test
+  void springUsesThePublicConstructor() {
+    // two constructors: without @Autowired on one, Spring looks for a no-argument constructor and fails at startup
+    assertThat(java.util.Arrays.stream(LiveStreamsMenu.class.getConstructors())
+        .filter(c -> c.isAnnotationPresent(org.springframework.beans.factory.annotation.Autowired.class)))
+        .hasSize(1);
+  }
+
+  @Test
   void aRefusedRestartShowsWhy() {
     when(feed.restart("IBM", BarSize.MIN1, "u"))
         .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "IBM is not subscribed at 1Min"));

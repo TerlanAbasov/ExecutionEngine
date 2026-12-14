@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
@@ -45,6 +46,7 @@ public class LiveStreamsMenu {
   private final LiveBarFeed feed;
   private final Clock clock;
 
+  @Autowired
   public LiveStreamsMenu(TelegramClient telegramClient, LiveBarFeed feed) {
     this(telegramClient, feed, Clock.systemUTC());
   }
