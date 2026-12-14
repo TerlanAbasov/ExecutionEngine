@@ -80,6 +80,11 @@ public class TelegramBotHandler
         engineControlMenu.show(chatId);
         return;
       }
+      if (isCommand(text, "/start")) {
+        log.info("AUDIT user={} /start", user);
+        telegramMenu.show(chatId, TelegramMenu.startText());
+        return;
+      }
       if (isCommand(text, "/menu")) {
         log.info("AUDIT user={} /menu", user);
         telegramMenu.show(chatId);

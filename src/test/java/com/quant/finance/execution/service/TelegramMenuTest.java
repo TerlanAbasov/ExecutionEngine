@@ -24,6 +24,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
 import org.telegram.telegrambots.meta.api.objects.chat.Chat;
@@ -177,6 +178,17 @@ class TelegramMenuTest {
     menu.onCallback(press(TelegramMenu.OK + "PNL_SINGLE:1001:" + NOW.getEpochSecond()), "telegram:1");
 
     verify(dispatcher, never()).dispatch(any());
+  }
+
+  @Test
+  void startGreetsWithTheMainMenu() throws Exception {
+    menu.show(-100L, TelegramMenu.startText());
+
+    ArgumentCaptor<SendMessage> sent = ArgumentCaptor.forClass(SendMessage.class);
+    verify(telegram).execute(sent.capture());
+    assertThat(sent.getValue().getText()).contains("ExecutionEngine").contains("/menu");
+    assertThat(data((InlineKeyboardMarkup) sent.getValue().getReplyMarkup()))
+        .isEqualTo(data(TelegramMenu.homeButtons()));
   }
 
   @Test
