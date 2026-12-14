@@ -11,7 +11,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Puts the caller's name into the MDC as "user", so every log line written while serving the request shows who made
- * it, and writes one AUDIT line per API request: user, method, URI, status and duration. Runs in the security chain
+ * it, and writes one AUDIT line per API request: user, method, URI, status, client IP and duration. Runs in the security chain
  * right after the bearer-token filter, so the user is known. Requests whose token is refused never get here; they are
  * logged by {@link AuditingAuthenticationEntryPoint}. Not a @Component: SecurityConfig adds it to the chain itself.
  */
@@ -36,8 +36,8 @@ public class UserLoggingFilter extends OncePerRequestFilter {
       boolean refusedAnonymous = "anonymous".equals(user) && response.getStatus() == 401;
       if (request.getRequestURI().startsWith("/api/") && !refusedAnonymous) {
         long millis = (System.nanoTime() - started) / 1_000_000;
-        log.info("AUDIT user={} {} {} -> {} ({} ms)", user, request.getMethod(), uri(request),
-            response.getStatus(), millis);
+        log.info("AUDIT user={} {} {} -> {} from {} ({} ms)", user, request.getMethod(), uri(request),
+            response.getStatus(), request.getRemoteAddr(), millis);
       }
       if (previous == null) {
         MDC.remove(MDC_KEY);
