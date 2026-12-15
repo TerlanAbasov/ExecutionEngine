@@ -70,6 +70,8 @@ public class IbMarketDataService {
 
   private final Map<Integer, HistoricalRequest> historical = new ConcurrentHashMap<>();
   private final Map<Integer, StreamListener> streams = new ConcurrentHashMap<>();
+  /** "SYMBOL @ size" per open stream, so stream logs name the ticker. */
+  private final Map<Integer, String> streamNames = new ConcurrentHashMap<>();
   private final Map<Integer, SnapshotRequest> snapshots = new ConcurrentHashMap<>();
   /** Ids this service gave up on (timed out, cancelled): IB's late answers to them are ignored, not reported. */
   private final Map<Integer, Instant> retired = new ConcurrentHashMap<>();
@@ -136,11 +138,13 @@ public class IbMarketDataService {
     awaitPacer();
     int id = EngineUtil.nextRequestId();
     streams.put(id, listener);
+    streamNames.put(id, symbol + " @ " + size.label);
     try {
       socket().reqHistoricalData(id, contract(symbol), "", size.streamDuration, size.ibSetting, "TRADES",
           config.isUseRth() ? 1 : 0, FORMAT_DATE_EPOCH, true, Collections.emptyList());
     } catch (RuntimeException e) {
       streams.remove(id);
+      streamNames.remove(id);
       throw e;
     }
     log.info("IB stream of {} @ {} requested (requestId={}, {})", symbol, size.label, id, size.streamDuration);
@@ -149,6 +153,7 @@ public class IbMarketDataService {
 
   /** Stops a stream; IB's late answers to it are ignored. Does nothing for an unknown or failed stream. */
   public void cancelStream(int requestId) {
+    streamNames.remove(requestId);
     if (streams.remove(requestId) == null) {
       return;
     }
@@ -245,11 +250,15 @@ public class IbMarketDataService {
   /** keepUpToDate: the forming bar again (same time) or a new one. */
   public void onHistoricalDataUpdate(int requestId, Bar bar) {
     StreamListener stream = streams.get(requestId);
-    if (stream != null) {
-      MarketBar parsed = toMarketBar(requestId, bar);
-      if (parsed != null) {
-        stream.onBar(parsed);
-      }
+    if (stream == null) {
+      log.info("IB bar update for closed stream {} ignored: time={} close={}", requestId, bar.time(), bar.close());
+      return;
+    }
+    MarketBar parsed = toMarketBar(requestId, bar);
+    if (parsed != null) {
+      log.info("IB bar update {} (requestId={}): time={} O={} H={} L={} C={} V={}", streamNames.get(requestId),
+          requestId, parsed.time(), parsed.open(), parsed.high(), parsed.low(), parsed.close(), parsed.volume());
+      stream.onBar(parsed);
     }
   }
 
@@ -298,7 +307,7 @@ public class IbMarketDataService {
       }
     }
     if (stream != null && streams.remove(id, stream)) {
-      log.warn("IB stream {} stopped: {} {}", id, code, message);
+      log.warn("IB stream {} ({}) stopped: {} {}", id, streamNames.remove(id), code, message);
       stream.onFailure(toException(code, message));
     }
     if (snapshot != null) {
@@ -321,6 +330,7 @@ public class IbMarketDataService {
     snapshots.values().forEach(snapshot -> snapshot.done.complete(null));
     for (Integer id : List.copyOf(streams.keySet())) {
       StreamListener stream = streams.remove(id);
+      streamNames.remove(id);
       if (stream != null) {
         stream.onFailure(failure);
       }
