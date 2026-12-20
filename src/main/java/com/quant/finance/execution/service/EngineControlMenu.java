@@ -37,8 +37,8 @@ import org.telegram.telegrambots.meta.generics.TelegramClient;
  * /control (and /menu's ⚙️ Engine): one message whose buttons deploy, restart, stop or start the engine. Pressing an
  * action turns the message into a question with ✅ Confirm / ❌ Cancel; Confirm runs the same command as /deployengine,
  * /restartengine, ... and shows the answer in place of the buttons. A ✅ answers only for {@link #TTL} after its
- * question was shown (its callback data carries that time). At startup /control and /menu are added to the bot's
- * command menu.
+ * question was shown (its callback data carries that time). At startup /start and /menu are put first in the bot's
+ * command menu, and /control and /streams are added.
  */
 @Slf4j
 @Component
@@ -97,9 +97,12 @@ public class EngineControlMenu {
     return commands;
   }
 
+  /** Commands that always head the bot's command menu, in this order. */
+  static final List<String> FIRST = List.of("start", "menu");
+
   /**
-   * Puts /menu and /control into the bot's command menu at startup. The menu may have been set in BotFather, so it is
-   * read and only extended: every command already there stays.
+   * Puts /start and /menu at the top of the bot's command menu at startup, and adds /control and /streams. The menu may
+   * have been set in BotFather, so it is read and only reordered and extended: every command already there stays.
    */
   @EventListener(ApplicationReadyEvent.class)
   public void registerCommand() {
@@ -110,23 +113,41 @@ public class EngineControlMenu {
       // Telegram's BotCommand (a menu entry), not this project's BotCommand enum
       List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> current =
           telegramClient.execute(new GetMyCommands());
-      List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> commands =
-          new ArrayList<>(current == null ? List.of() : current);
-      List<String> added = new ArrayList<>();
-      MENU_COMMANDS.forEach((name, description) -> {
-        if (commands.stream().noneMatch(c -> name.equals(c.getCommand()))) {
-          commands.add(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand(name, description));
-          added.add("/" + name);
-        }
-      });
-      if (added.isEmpty()) {
+      List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> existing =
+          current == null ? List.of() : current;
+      List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> commands = ordered(existing);
+      if (names(commands).equals(names(existing))) {
         return;
       }
       telegramClient.execute(SetMyCommands.builder().commands(commands).build());
-      log.info("Telegram: added {} to the bot's command menu ({} commands)", added, commands.size());
+      log.info("Telegram: bot command menu set to {}", names(commands));
     } catch (TelegramApiException e) {
       log.warn("Telegram: could not add {} to the command menu: {}", MENU_COMMANDS.keySet(), e.getMessage());
     }
+  }
+
+  /** /start and /menu first, then the commands already there in their order, then this app's commands still missing. */
+  static List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> ordered(
+      List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> existing) {
+    List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> out = new ArrayList<>();
+    for (String name : FIRST) {
+      out.add(existing.stream()
+          .filter(c -> name.equals(c.getCommand()))
+          .findFirst()
+          .orElseGet(() -> new org.telegram.telegrambots.meta.api.objects.commands.BotCommand(
+              name, MENU_COMMANDS.get(name))));
+    }
+    existing.stream().filter(c -> !FIRST.contains(c.getCommand())).forEach(out::add);
+    MENU_COMMANDS.forEach((name, description) -> {
+      if (out.stream().noneMatch(c -> name.equals(c.getCommand()))) {
+        out.add(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand(name, description));
+      }
+    });
+    return out;
+  }
+
+  private static List<String> names(List<org.telegram.telegrambots.meta.api.objects.commands.BotCommand> commands) {
+    return commands.stream().map(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand).toList();
   }
 
   public static boolean isMenuCallback(String data) {

@@ -109,7 +109,29 @@ class EngineControlMenuTest {
 
     ArgumentCaptor<SetMyCommands> set = ArgumentCaptor.forClass(SetMyCommands.class);
     verify(telegram).execute(set.capture());
-    assertThat(set.getValue().getCommands()).extracting(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand).containsExactly("positions", "start", "menu", "control", "streams");
+    assertThat(set.getValue().getCommands()).extracting(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand).containsExactly("start", "menu", "positions", "control", "streams");
+  }
+
+  @Test
+  void movesStartAndMenuToTheTopKeepingTheirDescriptions() throws Exception {
+    properties.getClient().getTelegram().setEnabled(true);
+    when(telegram.execute(any(GetMyCommands.class)))
+        .thenReturn(new ArrayList<>(List.of(
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("positions", "Open positions"),
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("control", "Buttons"),
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("menu", "My menu"),
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("streams", "Streams"),
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("start", "My start"))));
+
+    menu.registerCommand();
+
+    ArgumentCaptor<SetMyCommands> set = ArgumentCaptor.forClass(SetMyCommands.class);
+    verify(telegram).execute(set.capture());
+    assertThat(set.getValue().getCommands())
+        .extracting(org.telegram.telegrambots.meta.api.objects.commands.BotCommand::getCommand)
+        .containsExactly("start", "menu", "positions", "control", "streams");
+    assertThat(set.getValue().getCommands().get(0).getDescription()).isEqualTo("My start");
+    assertThat(set.getValue().getCommands().get(1).getDescription()).isEqualTo("My menu");
   }
 
   @Test
@@ -118,8 +140,8 @@ class EngineControlMenuTest {
     when(telegram.execute(any(GetMyCommands.class)))
         .thenReturn(new ArrayList<>(List.of(
             new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("start", "Start"),
-            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("control", "Buttons"),
             new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("menu", "Menu"),
+            new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("control", "Buttons"),
             new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("streams", "Streams"))));
 
     menu.registerCommand();
