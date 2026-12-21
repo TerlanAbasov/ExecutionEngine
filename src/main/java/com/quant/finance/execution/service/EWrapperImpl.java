@@ -99,6 +99,11 @@ public class EWrapperImpl implements EWrapper {
   public void openOrder(int i, Contract contract, Order order, OrderState orderState) {
     try (TraceScope trace = orderTrace(order.orderId())) {
       log.info("OPEN ORDER. orderId={}, status={}", order.orderId(), orderState.status());
+      // a trailing stop's current stop price; IB leaves Double.MAX_VALUE when there is none
+      double trailStop = order.trailStopPrice();
+      if (trailStop > 0 && trailStop != Double.MAX_VALUE) {
+        orderService.recordReportedStop(order.orderId(), trailStop);
+      }
     }
   }
 

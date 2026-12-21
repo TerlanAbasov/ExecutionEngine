@@ -1,0 +1,79 @@
+databaseChangeLog:
+    -   changeSet:
+            id: 20261221-strategy-decimal-percentages
+            author: Tarlan Abasov
+            comment: >
+                Take-profit and stop-loss percentages become decimals (1.5 = 1.5%). Existing whole numbers keep their
+                value (1 becomes 1.00).
+            changes:
+                -   modifyDataType:
+                        tableName: strategy
+                        columnName: take_profit_percentage
+                        newDataType: DECIMAL(6,2)
+                -   modifyDataType:
+                        tableName: strategy
+                        columnName: stop_loss_percentage
+                        newDataType: DECIMAL(6,2)
+    -   changeSet:
+            id: 20261221-strategy-stop-modes
+            author: Tarlan Abasov
+            comment: >
+                How each strategy's protective orders behave. stop_mode FIXED, TRAILING or FIXED_THEN_TRAIL;
+                take_profit_mode FIXED, NONE or TRAIL_AFTER_TARGET. Both start as FIXED, so existing strategies keep
+                today's fixed stop and target. The percentages are optional and only used by the modes that need them.
+            changes:
+                -   addColumn:
+                        tableName: strategy
+                        columns:
+                            -   column:
+                                    name: stop_mode
+                                    type: VARCHAR(20)
+                                    defaultValue: FIXED
+                                    constraints:
+                                        nullable: false
+                            -   column:
+                                    name: trailing_stop_percentage
+                                    type: DECIMAL(6,2)
+                            -   column:
+                                    name: trail_activation_percentage
+                                    type: DECIMAL(6,2)
+                            -   column:
+                                    name: take_profit_mode
+                                    type: VARCHAR(20)
+                                    defaultValue: FIXED
+                                    constraints:
+                                        nullable: false
+                            -   column:
+                                    name: lock_in_trailing_percentage
+                                    type: DECIMAL(6,2)
+    -   changeSet:
+            id: 20261221-order-protection
+            author: Tarlan Abasov
+            comment: >
+                What was sent for an entry's protective orders: the modes, a TRAIL child's trail percent, an adjustable
+                stop's trigger, start price and new trail, and the trailing stop price IB last reported.
+            changes:
+                -   addColumn:
+                        tableName: order
+                        columns:
+                            -   column:
+                                    name: stop_mode
+                                    type: VARCHAR(20)
+                            -   column:
+                                    name: take_profit_mode
+                                    type: VARCHAR(20)
+                            -   column:
+                                    name: trailing_percent
+                                    type: DECIMAL(6,2)
+                            -   column:
+                                    name: trigger_price
+                                    type: DECIMAL(15,4)
+                            -   column:
+                                    name: adjusted_stop_price
+                                    type: DECIMAL(15,4)
+                            -   column:
+                                    name: adjusted_trailing_percent
+                                    type: DECIMAL(6,2)
+                            -   column:
+                                    name: reported_stop_price
+                                    type: DECIMAL(15,4)
