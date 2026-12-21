@@ -40,6 +40,11 @@ public class IBErrorHandler {
   private static final Set<Integer> WARNING_CODES =
       Set.of(200, 201, 202, 321, 326, 399, 503, 504, 507, 1100, 1101, 1102, 2110, 10147);
 
+  /** "Order rejected": listed among the warnings, but for a protective order it is an error. */
+  private static final int ORDER_REJECTED = 201;
+  /** Answers to a cancel of an order that already filled or was already cancelled: no danger to a position. */
+  private static final Set<Integer> CANCEL_TOO_LATE_CODES = Set.of(161, 10147, 10148);
+
   private static final Set<Integer> RETRIABLE_CONNECTION_ERROR_CODES = Set.of(502, 1300);
   /** Connectivity lost (1100) or restored with market data lost (1101): IB's streams are gone. */
   private static final Set<Integer> MARKET_DATA_LOST_CODES = Set.of(502, 1100, 1101, 1300);
@@ -67,7 +72,7 @@ public class IBErrorHandler {
       return;
     }
 
-    if (WARNING_CODES.contains(code)) {
+    if (WARNING_CODES.contains(code) && code != ORDER_REJECTED) {
       log.warn("IB WARNING: {}", errorText);
       setErrorMessageToOrder(orderId, errorText);
       notifyThrottled(errorText);
@@ -81,8 +86,17 @@ public class IBErrorHandler {
     }
 
     log.error("IB ERROR: {}", errorText);
-    setErrorMessageToOrder(orderId, errorText);
-    notifyThrottled(errorText);
+    Optional<OrderEntity> order = setErrorMessageToOrder(orderId, errorText);
+    if (order.map(o -> o.getParentOrderId() != null).orElse(false) && !CANCEL_TOO_LATE_CODES.contains(code)) {
+      // never throttled: a position may be left without its stop or target
+      OrderEntity protective = order.get();
+      notificationService.notify(String.format(
+          "⚠️ PROTECTIVE ORDER PROBLEM for %s: %s %s order %d (entry %d). Check the position has its stop. %s",
+          protective.getSymbol(), protective.getAction(), protective.getOrderType(), protective.getBrokerOrderId(),
+          protective.getParentOrderId(), errorText));
+    } else {
+      notifyThrottled(errorText);
+    }
   }
 
   private void handleConnectionOk() {
@@ -131,9 +145,9 @@ public class IBErrorHandler {
     }
   }
 
-  private void setErrorMessageToOrder(int orderId, String errorText) {
+  private Optional<OrderEntity> setErrorMessageToOrder(int orderId, String errorText) {
     if (orderId <= 0) {
-      return;
+      return Optional.empty();
     }
 
     Optional<OrderEntity> optionalOrder = orderService.findByBrokerOrderId(orderId);
@@ -142,5 +156,6 @@ public class IBErrorHandler {
       order.setErrorMessage(errorText);
       orderService.save(order);
     }, () -> log.warn("Order not found for id={}", orderId));
+    return optionalOrder;
   }
 }

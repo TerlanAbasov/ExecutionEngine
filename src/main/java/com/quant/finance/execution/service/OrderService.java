@@ -16,6 +16,8 @@ import com.quant.finance.execution.dto.TradeCommandDto;
 import com.quant.finance.execution.entity.AlertEntity;
 import com.quant.finance.execution.entity.OrderEntity;
 import com.quant.finance.execution.entity.StrategyEntity;
+import com.quant.finance.execution.enums.StopMode;
+import com.quant.finance.execution.enums.TakeProfitMode;
 import com.quant.finance.execution.model.Position;
 import com.quant.finance.execution.repository.OrderRepository;
 import com.quant.finance.execution.util.EngineUtil;
@@ -135,6 +137,7 @@ public class OrderService {
       order.setQuantity(calculateQuantity(strategy, alert));
       order.setTakeProfitPrice(calculateTakeProfitPrice(strategy, alert));
       order.setStopLossPrice(calculateStopLossPrice(strategy, alert));
+      markAsEntry(order, strategy);
     } else {
       order.setQuantity(Math.abs(existingQuantity));
     }
@@ -178,6 +181,7 @@ public class OrderService {
       order.setQuantity(calculateQuantity(strategy, tradeCommandDto));
       order.setTakeProfitPrice(calculateTakeProfitPrice(strategy, tradeCommandDto));
       order.setStopLossPrice(calculateStopLossPrice(strategy, tradeCommandDto));
+      markAsEntry(order, strategy);
     } else {
       order.setQuantity(Math.abs(existingQuantity));
     }
@@ -187,8 +191,56 @@ public class OrderService {
     return order;
   }
 
-  public OrderEntity buildAndSaveChildOrder(OrderEntity parentOrder, OrderType orderType,
-                                            Action action) {
+  /**
+   * Marks an entry: it gets protective children, decided by its strategy's modes. The fixed target and stop computed
+   * from the signal bar stay on it until {@link #applyProtection} replaces them with what was actually planned.
+   */
+  private static void markAsEntry(OrderEntity order, StrategyEntity strategy) {
+    order.setStopMode(strategy.getStopMode() != null ? strategy.getStopMode() : StopMode.FIXED);
+    order.setTakeProfitMode(
+        strategy.getTakeProfitMode() != null ? strategy.getTakeProfitMode() : TakeProfitMode.FIXED);
+  }
+
+  /** The strategy's protective-order settings. */
+  public static ProtectiveOrders.Settings protectionSettings(StrategyEntity strategy) {
+    return new ProtectiveOrders.Settings(strategy.getStopMode(), strategy.getStopLossPercentage(),
+        strategy.getTrailingStopPercentage(), strategy.getTrailActivationPercentage(), strategy.getTakeProfitMode(),
+        strategy.getTakeProfitPercentage(), strategy.getLockInTrailingPercentage());
+  }
+
+  /**
+   * Puts what will actually protect the entry on it, for people to see: the target (the LMT price, the level where
+   * TRAIL_AFTER_TARGET tightens, or none) and where the stop starts.
+   */
+  @Transactional
+  public OrderEntity applyProtection(OrderEntity entry, List<ProtectiveOrders.Child> children) {
+    ProtectiveOrders.Child stop = children.get(children.size() - 1);
+    BigDecimal target = children.stream()
+        .filter(c -> c.role() == ProtectiveOrders.Role.TAKE_PROFIT)
+        .map(ProtectiveOrders.Child::limitPrice)
+        .findFirst()
+        .orElse(entry.getTakeProfitMode() == TakeProfitMode.TRAIL_AFTER_TARGET && stop.adjustment() != null
+            ? stop.adjustment().triggerPrice()
+            : null);
+    entry.setTakeProfitPrice(target);
+    entry.setStopLossPrice(stop.initialStop());
+    return repository.save(entry);
+  }
+
+  /** An entry that was refused before anything went to IB: it is kept as Cancelled with the reason. */
+  @Transactional
+  public void markNotSent(OrderEntity order, String reason) {
+    order.setStatus(OrderStatus.Cancelled);
+    order.setErrorMessage(truncate("Not sent: " + reason));
+    repository.save(order);
+  }
+
+  private static String truncate(String text) {
+    return text.length() <= 250 ? text : text.substring(0, 250);
+  }
+
+  /** A protective child of {@code parentOrder} as planned: a take profit (LMT) or the stop (STP or TRAIL). */
+  public OrderEntity buildAndSaveChildOrder(OrderEntity parentOrder, ProtectiveOrders.Child child, Action action) {
     OrderEntity orderEntity = OrderEntity.builder()
         .brokerOrderId(IBClient.getNextOrderId())
         .alert(parentOrder.getAlert())
@@ -198,19 +250,60 @@ public class OrderService {
         .action(action)
         .quantity(parentOrder.getQuantity())
         .status(ApiPending)
-        .orderType(orderType)
+        .orderType(child.type())
         .parentOrderId(parentOrder.getBrokerOrderId())
         .traceId(parentOrder.getTraceId())
         .createdBy(parentOrder.getCreatedBy())
+        .stopMode(parentOrder.getStopMode())
+        .takeProfitMode(parentOrder.getTakeProfitMode())
         .build();
 
-    if (orderType == OrderType.LMT) {
-      orderEntity.setTakeProfitPrice(parentOrder.getTakeProfitPrice());
-    } else if (orderType == OrderType.STP) {
-      orderEntity.setStopLossPrice(parentOrder.getStopLossPrice());
+    if (child.role() == ProtectiveOrders.Role.TAKE_PROFIT) {
+      orderEntity.setTakeProfitPrice(child.limitPrice());
+    } else {
+      orderEntity.setStopLossPrice(child.initialStop());
+      orderEntity.setTrailingPercent(child.trailingPercent());
+      if (child.adjustment() != null) {
+        orderEntity.setTriggerPrice(child.adjustment().triggerPrice());
+        orderEntity.setAdjustedStopPrice(child.adjustment().stopPrice());
+        orderEntity.setAdjustedTrailingPercent(child.adjustment().trailingPercent());
+      }
     }
 
     return repository.save(orderEntity);
+  }
+
+  /**
+   * Cancels the symbol's working protective orders (the take-profit and stop children of earlier entries). Called
+   * before a strategy's exit order, so a leftover stop or target can't fill after the position is closed and open
+   * the opposite position.
+   *
+   * @return how many cancels were sent
+   */
+  @Transactional
+  public int cancelProtectiveOrders(String symbol) {
+    List<OrderEntity> protective = findCancellableOrdersBySymbol(symbol).stream()
+        .filter(o -> o.getParentOrderId() != null)
+        .toList();
+    protective.forEach(this::cancelIfIsActive);
+    return protective.size();
+  }
+
+  /** A trailing stop's current price as IB reported it; saved only when it changed. */
+  @Transactional
+  public void recordReportedStop(int brokerOrderId, double stopPrice) {
+    if (!(stopPrice > 0) || stopPrice == Double.MAX_VALUE || Double.isNaN(stopPrice)) {
+      return;
+    }
+    repository.findByBrokerOrderId(brokerOrderId)
+        .filter(o -> o.getParentOrderId() != null)
+        .ifPresent(order -> {
+          BigDecimal reported = BigDecimal.valueOf(stopPrice).setScale(4, java.math.RoundingMode.HALF_UP);
+          if (order.getReportedStopPrice() == null || order.getReportedStopPrice().compareTo(reported) != 0) {
+            order.setReportedStopPrice(reported);
+            repository.save(order);
+          }
+        });
   }
 
   /**
@@ -258,14 +351,14 @@ public class OrderService {
                                               AlertEntity alert) {
     if (alert.getAction() == Action.SELL) {
       BigDecimal percentageValue =
-          (alert.getLow().multiply(BigDecimal.valueOf(strategy.getTakeProfitPercentage())))
+          (alert.getLow().multiply(strategy.getTakeProfitPercentage()))
               .divide(BigDecimal.valueOf(100));
 
       return alert.getLow().subtract(percentageValue);
     }
 
     BigDecimal percentageValue =
-        (alert.getHigh().multiply(BigDecimal.valueOf(strategy.getTakeProfitPercentage())))
+        (alert.getHigh().multiply(strategy.getTakeProfitPercentage()))
             .divide(BigDecimal.valueOf(100));
 
     BigDecimal limitPrice = alert.getHigh().add(percentageValue);
@@ -278,14 +371,14 @@ public class OrderService {
                                               TradeCommandDto commandDto) {
     if (commandDto.getAction() == Action.SELL) {
       BigDecimal percentageValue =
-          (commandDto.getLow().multiply(BigDecimal.valueOf(strategy.getTakeProfitPercentage())))
+          (commandDto.getLow().multiply(strategy.getTakeProfitPercentage()))
               .divide(BigDecimal.valueOf(100));
 
       return commandDto.getLow().subtract(percentageValue);
     }
 
     BigDecimal percentageValue =
-        (commandDto.getHigh().multiply(BigDecimal.valueOf(strategy.getTakeProfitPercentage())))
+        (commandDto.getHigh().multiply(strategy.getTakeProfitPercentage()))
             .divide(BigDecimal.valueOf(100));
 
     BigDecimal limitPrice = commandDto.getHigh().add(percentageValue);
@@ -298,14 +391,14 @@ public class OrderService {
                                             AlertEntity alert) {
     if (alert.getAction() == Action.SELL) {
       BigDecimal percentageValue =
-          (alert.getHigh().multiply(BigDecimal.valueOf(strategy.getStopLossPercentage())))
+          (alert.getHigh().multiply(strategy.getStopLossPercentage()))
               .divide(BigDecimal.valueOf(100));
 
       return alert.getHigh().add(percentageValue);
     }
 
     BigDecimal percentageValue =
-        (alert.getLow().multiply(BigDecimal.valueOf(strategy.getStopLossPercentage())))
+        (alert.getLow().multiply(strategy.getStopLossPercentage()))
             .divide(BigDecimal.valueOf(100));
 
     BigDecimal stopPrice = alert.getLow().subtract(percentageValue);
@@ -318,14 +411,14 @@ public class OrderService {
                                             TradeCommandDto commandDto) {
     if (commandDto.getAction() == Action.SELL) {
       BigDecimal percentageValue =
-          (commandDto.getHigh().multiply(BigDecimal.valueOf(strategy.getStopLossPercentage())))
+          (commandDto.getHigh().multiply(strategy.getStopLossPercentage()))
               .divide(BigDecimal.valueOf(100));
 
       return commandDto.getHigh().add(percentageValue);
     }
 
     BigDecimal percentageValue =
-        (commandDto.getLow().multiply(BigDecimal.valueOf(strategy.getStopLossPercentage())))
+        (commandDto.getLow().multiply(strategy.getStopLossPercentage()))
             .divide(BigDecimal.valueOf(100));
 
     BigDecimal stopPrice = commandDto.getLow().subtract(percentageValue);
@@ -354,9 +447,13 @@ public class OrderService {
 
       if (order.isPresent()) {
         OrderEntity orderEntity = order.get();
+        boolean wasFilled = orderEntity.getStatus() == OrderStatus.Filled; // IB repeats Filled
         orderEntity.setStatus(OrderStatus.get(status));
         setDateTimes(orderEntity, status);
         repository.save(orderEntity);
+        if (!wasFilled && orderEntity.getStatus() == OrderStatus.Filled && orderEntity.getParentOrderId() != null) {
+          notificationService.notify(protectiveFillMessage(orderEntity, avgFillPrice));
+        }
         eventPublisher.publishEvent(new OrderUpdatedEvent(orderEntity.getId(), orderEntity.getBrokerOrderId(),
             orderEntity.getSymbol(), orderEntity.getStatus().name()));
         cryptoTradeExecutor.onOrderFilled(orderEntity);
@@ -369,6 +466,20 @@ public class OrderService {
       log.error(e.getMessage(), e);
       notificationService.notify(e.getMessage());
     }
+  }
+
+  /** "🛑 Stop filled ..." or "🎯 Take profit filled ..." for a protective child that filled. */
+  static String protectiveFillMessage(OrderEntity order, double avgFillPrice) {
+    boolean takeProfit = order.getOrderType() == OrderType.LMT;
+    String kind = takeProfit ? "🎯 Take profit" : order.getOrderType() == OrderType.TRAIL || order.getTriggerPrice() != null
+        ? "🛑 Trailing stop" : "🛑 Stop";
+    String detail = order.getTrailingPercent() != null
+        ? " (trail " + order.getTrailingPercent().stripTrailingZeros().toPlainString() + "%)"
+        : order.getTriggerPrice() != null ? " (trails after " + order.getTriggerPrice().stripTrailingZeros().toPlainString() + ")" : "";
+    String strategy = order.getStrategy() != null ? " · " + order.getStrategy().getName() : "";
+    return String.format("%s filled: %s %s %s at %.4f%s%s, order %d", kind, order.getAction(),
+        order.getQuantity() == null ? "?" : String.valueOf(order.getQuantity().longValue()), order.getSymbol(),
+        avgFillPrice, detail, strategy, order.getBrokerOrderId());
   }
 
   private void setDateTimes(OrderEntity order, String status) {

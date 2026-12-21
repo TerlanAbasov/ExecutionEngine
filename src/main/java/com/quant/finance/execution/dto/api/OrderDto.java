@@ -7,14 +7,20 @@ import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** An order with its fills. filledQuantity/avgFillPrice are summed from the executions. */
+/**
+ * An order with its fills. filledQuantity/avgFillPrice are summed from the executions. Protective orders also carry
+ * how their stop behaves: stopMode/takeProfitMode, a TRAIL's trailingPercent, an adjustable stop's triggerPrice,
+ * adjustedStopPrice and adjustedTrailingPercent, and reportedStopPrice (a trailing stop's price as IB last reported it).
+ */
 public record OrderDto(Integer id, Integer brokerOrderId, Integer parentOrderId, Integer strategyId,
                        String strategyName, Long alertId, String symbol, Integer contractId, String action,
                        String status, String orderType, Double quantity, BigDecimal limitPrice,
                        BigDecimal takeProfitPrice, BigDecimal stopLossPrice, Double filledQuantity,
                        BigDecimal avgFillPrice, LocalDateTime submittedAt, LocalDateTime filledAt,
                        LocalDateTime createdAt, LocalDateTime updatedAt, String errorMessage, String traceId,
-                       String createdBy, List<ExecutionDto> executions) {
+                       String createdBy, List<ExecutionDto> executions, String stopMode, String takeProfitMode,
+                       BigDecimal trailingPercent, BigDecimal triggerPrice, BigDecimal adjustedStopPrice,
+                       BigDecimal adjustedTrailingPercent, BigDecimal reportedStopPrice) {
 
   public static OrderDto of(OrderEntity o) {
     List<ExecutionEntity> fills = o.getExecutions();
@@ -38,6 +44,10 @@ public record OrderDto(Integer id, Integer brokerOrderId, Integer parentOrderId,
         o.getOrderType() != null ? o.getOrderType().name() : null,
         o.getQuantity(), o.getLimitPrice(), o.getTakeProfitPrice(), o.getStopLossPrice(), filled, avg,
         o.getSubmittedAt(), o.getFilledAt(), o.getCreatedAt(), o.getUpdatedAt(), o.getErrorMessage(),
-        o.getTraceId(), o.getCreatedBy(), fills.stream().map(ExecutionDto::of).toList());
+        o.getTraceId(), o.getCreatedBy(), fills.stream().map(ExecutionDto::of).toList(),
+        o.getStopMode() != null ? o.getStopMode().name() : null,
+        o.getTakeProfitMode() != null ? o.getTakeProfitMode().name() : null,
+        o.getTrailingPercent(), o.getTriggerPrice(), o.getAdjustedStopPrice(), o.getAdjustedTrailingPercent(),
+        o.getReportedStopPrice());
   }
 }

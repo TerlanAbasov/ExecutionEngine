@@ -15,6 +15,8 @@ import com.quant.finance.execution.enums.AlertState;
 import com.quant.finance.execution.model.Position;
 import com.quant.finance.execution.repository.OrderRepository;
 import com.quant.finance.execution.util.EngineUtil;
+import java.math.BigDecimal;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,12 +52,7 @@ public class StockTradeExecutor implements TradeExecutor {
     try {
       OrderEntity parentOrderEntity =
           orderService.buildAndSaveParentOrder(alert, strategy, contractDetails, existingPosition);
-      Order parentOrder = createParentOrder(parentOrderEntity, contractDetails);
-      ibClient.placeOrder(contractDetails.contract(), parentOrder);
-
-      if (opensPosition(parentOrderEntity)) {
-        placeBacketOrders(contractDetails, parentOrderEntity, parentOrder);
-      }
+      place(parentOrderEntity, strategy, contractDetails, alert.getHigh(), alert.getLow(), alert.getClose());
 
       alertService.updateState(alert, AlertState.PROCESSED);
     } catch (Exception e) {
@@ -75,12 +72,8 @@ public class StockTradeExecutor implements TradeExecutor {
       OrderEntity parentOrderEntity =
           orderService.buildAndSaveParentOrder(tradeCommandDto, strategy, contractDetails,
               existingPosition);
-      Order parentOrder = createParentOrder(parentOrderEntity, contractDetails);
-      ibClient.placeOrder(contractDetails.contract(), parentOrder);
-
-      if (opensPosition(parentOrderEntity)) {
-        placeBacketOrders(contractDetails, parentOrderEntity, parentOrder);
-      }
+      place(parentOrderEntity, strategy, contractDetails, tradeCommandDto.getHigh(), tradeCommandDto.getLow(),
+          tradeCommandDto.getClose());
 
       log.info("Processed trade command: {}", tradeCommandDto);
     } catch (Exception e) {
@@ -94,22 +87,63 @@ public class StockTradeExecutor implements TradeExecutor {
   public void buy(TradeCommandDto commandDto) {
   }
 
-  private void placeBacketOrders(ContractDetails contractDetails, OrderEntity parentOrderEntity,
-                                 Order parentOrder) {
-    Types.Action childAction =
-        parentOrder.action() == Types.Action.BUY ? Types.Action.SELL : Types.Action.BUY;
+  /**
+   * Sends an order built from a signal.
+   *
+   * <p>An exit first cancels the symbol's working protective orders (an earlier entry's stop and target), so they
+   * can't fill after the position is closed and open the opposite position, then goes out on its own.
+   *
+   * <p>An entry's protective orders are planned before anything is sent: if they can't be (bad settings, a stop on
+   * the wrong side of the price), the entry is not sent at all, so no position is ever opened without its stop. The
+   * entry then goes out held (transmit false), the take profit (if any) held too, and the stop last, which transmits
+   * the whole bracket.
+   */
+  void place(OrderEntity order, StrategyEntity strategy, ContractDetails contractDetails,
+             BigDecimal barHigh, BigDecimal barLow, BigDecimal barClose) {
+    Contract contract = contractDetails.contract();
+    if (!opensPosition(order)) {
+      int cancelled = orderService.cancelProtectiveOrders(order.getSymbol());
+      if (cancelled > 0) {
+        log.info("Exit for {}: cancelled {} protective order(s) of earlier entries before sending order {}",
+            order.getSymbol(), cancelled, order.getBrokerOrderId());
+      }
+      ibClient.placeOrder(contract, createParentOrder(order, contractDetails));
+      return;
+    }
 
-    OrderEntity tpOrderEntity =
-        orderService.buildAndSaveChildOrder(parentOrderEntity, OrderType.LMT, childAction);
+    List<ProtectiveOrders.Child> protection;
+    try {
+      protection = ProtectiveOrders.plan(OrderService.protectionSettings(strategy), order.getAction(),
+          expectedEntry(order, barHigh, barLow, barClose), order.getTakeProfitPrice(), order.getStopLossPrice());
+    } catch (IllegalStateException e) {
+      orderService.markNotSent(order, e.getMessage());
+      throw new IllegalStateException(String.format("Entry %s %s for %s not sent: %s", order.getAction(),
+          order.getSymbol(), strategy.getName(), e.getMessage()), e);
+    }
+    orderService.applyProtection(order, protection);
 
-    Order tpOrder = createChildOrder(tpOrderEntity, parentOrder, contractDetails);
-    ibClient.placeOrder(contractDetails.contract(), tpOrder);
+    Order parentOrder = createParentOrder(order, contractDetails);
+    ibClient.placeOrder(contract, parentOrder);
 
-    OrderEntity slOrderEntity =
-        orderService.buildAndSaveChildOrder(parentOrderEntity, OrderType.STP, childAction);
+    Types.Action childAction = parentOrder.action() == Types.Action.BUY ? Types.Action.SELL : Types.Action.BUY;
+    for (int i = 0; i < protection.size(); i++) {
+      ProtectiveOrders.Child child = protection.get(i);
+      OrderEntity childEntity = orderService.buildAndSaveChildOrder(order, child, childAction);
+      boolean last = i == protection.size() - 1;
+      ibClient.placeOrder(contract, createChildOrder(childEntity, child, parentOrder, last));
+    }
+    notificationService.notify(entryMessage(order, strategy, protection));
+  }
 
-    Order slOrder = createChildOrder(slOrderEntity, parentOrder, contractDetails);
-    ibClient.placeOrder(contractDetails.contract(), slOrder);
+  /** The price the entry is expected to fill at: its limit price, else the signal's close, else the bar's far side. */
+  static BigDecimal expectedEntry(OrderEntity order, BigDecimal barHigh, BigDecimal barLow, BigDecimal barClose) {
+    if (order.getLimitPrice() != null) {
+      return order.getLimitPrice();
+    }
+    if (barClose != null) {
+      return barClose;
+    }
+    return order.getAction() == Types.Action.BUY ? barHigh : barLow;
   }
 
   public Order createParentOrder(OrderEntity orderEntity, ContractDetails contractDetails) {
@@ -120,28 +154,74 @@ public class StockTradeExecutor implements TradeExecutor {
     return order;
   }
 
-  public Order createChildOrder(OrderEntity orderEntity, Order parent,
-                                ContractDetails contractDetails) {
-    Order order = baseOrder(orderEntity, contractDetails.contract());
-
+  /**
+   * A protective child as IB needs it. It is GTC, so it keeps protecting a position held overnight (IB cancels the
+   * children itself if the DAY entry expires unfilled), and triggers in regular trading hours only. Both children
+   * share one OCA group: when one fills, IB cancels the other.
+   */
+  static Order createChildOrder(OrderEntity orderEntity, ProtectiveOrders.Child child, Order parent, boolean last) {
+    Order order = new Order();
+    order.orderId(orderEntity.getBrokerOrderId());
+    order.action(orderEntity.getAction().name());
+    order.orderType(child.type());
+    order.totalQuantity(Decimal.get(orderEntity.getQuantity()));
     order.parentId(parent.orderId());
-    order.tif(Types.TimeInForce.DAY);
+    order.tif(Types.TimeInForce.GTC);
+    order.outsideRth(false);
     order.ocaGroup("BRACKET_" + parent.orderId());
     order.ocaType(1);
-    order.totalQuantity(Decimal.get(orderEntity.getQuantity()));
 
-
-    if (order.orderType() == OrderType.LMT) {
-      order.lmtPrice(
-          EngineUtil.snapToTick(orderEntity.getTakeProfitPrice().doubleValue(), contractDetails));
-      order.transmit(false);
-    } else if (order.orderType() == OrderType.STP) {
-      order.auxPrice(
-          EngineUtil.snapToTick(orderEntity.getStopLossPrice().doubleValue(), contractDetails));
-      order.transmit(true);
+    if (child.type() == OrderType.LMT) {
+      order.lmtPrice(child.limitPrice().doubleValue());
+    } else if (child.type() == OrderType.STP) {
+      order.auxPrice(child.stopPrice().doubleValue());
+    } else if (child.type() == OrderType.TRAIL) {
+      // percent of the best price since the entry filled; no start price, so IB starts from the market at the fill
+      order.trailingPercent(child.trailingPercent().doubleValue());
+    } else {
+      throw new IllegalStateException("Unexpected protective order type " + child.type());
     }
 
+    ProtectiveOrders.Adjustment adjustment = child.adjustment();
+    if (adjustment != null) {
+      order.triggerPrice(adjustment.triggerPrice().doubleValue());
+      order.adjustedOrderType(OrderType.TRAIL);
+      order.adjustedStopPrice(adjustment.stopPrice().doubleValue());
+      order.adjustableTrailingUnit(1); // percent
+      order.adjustedTrailingAmount(adjustment.trailingPercent().doubleValue());
+    }
+    order.transmit(last);
     return order;
+  }
+
+  /** "📌 Entry ... · stop ... · take profit ..." for Telegram. */
+  static String entryMessage(OrderEntity order, StrategyEntity strategy, List<ProtectiveOrders.Child> protection) {
+    ProtectiveOrders.Child stop = protection.get(protection.size() - 1);
+    String stopText = switch (stop.type()) {
+      case TRAIL -> "trailing " + pct(stop.trailingPercent()) + " (starts near " + plain(stop.initialStop()) + ")";
+      default -> stop.adjustment() == null
+          ? "fixed " + plain(stop.stopPrice())
+          : "fixed " + plain(stop.stopPrice()) + ", trails " + pct(stop.adjustment().trailingPercent()) + " from "
+              + plain(stop.adjustment().triggerPrice());
+    };
+    String takeProfitText = protection.stream()
+        .filter(c -> c.role() == ProtectiveOrders.Role.TAKE_PROFIT)
+        .findFirst()
+        .map(c -> "limit " + plain(c.limitPrice()))
+        .orElse(order.getTakeProfitMode() == com.quant.finance.execution.enums.TakeProfitMode.TRAIL_AFTER_TARGET
+            ? "tightens the stop at the target"
+            : "none (the stop or a signal exits)");
+    return String.format("📌 Entry %s %s %s · %s · stop: %s · take profit: %s · order %d", order.getAction(),
+        order.getQuantity() == null ? "?" : String.valueOf(order.getQuantity().longValue()), order.getSymbol(),
+        strategy.getName(), stopText, takeProfitText, order.getBrokerOrderId());
+  }
+
+  private static String pct(BigDecimal percent) {
+    return percent.stripTrailingZeros().toPlainString() + "%";
+  }
+
+  private static String plain(BigDecimal price) {
+    return price == null ? "?" : price.stripTrailingZeros().toPlainString();
   }
 
   private Order baseOrder(OrderEntity entity, Contract contract) {
@@ -163,11 +243,9 @@ public class StockTradeExecutor implements TradeExecutor {
     return order;
   }
 
-  /**
-   * Entry orders carry TP/SL prices for their bracket; exit orders don't.
-   */
-  private boolean opensPosition(OrderEntity orderEntity) {
-    return orderEntity.getTakeProfitPrice() != null;
+  /** Entry orders are marked with their stop mode (OrderService) and get protective children; exits don't. */
+  static boolean opensPosition(OrderEntity orderEntity) {
+    return orderEntity.getStopMode() != null;
   }
 
   @Override

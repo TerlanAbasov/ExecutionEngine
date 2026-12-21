@@ -4,8 +4,10 @@ import static jakarta.persistence.EnumType.STRING;
 
 import com.ib.client.OrderType;
 import com.quant.finance.execution.enums.PositionType;
+import com.quant.finance.execution.enums.StopMode;
 import com.quant.finance.execution.enums.StrategyStatus;
 import com.quant.finance.execution.enums.StrategyType;
+import com.quant.finance.execution.enums.TakeProfitMode;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Enumerated;
@@ -54,10 +56,29 @@ public class StrategyEntity {
   private BigDecimal sellLimitFloor;
   @Column(nullable = false, precision = 15, scale = 2)
   private BigDecimal maxPositionAmount;
-  @Column(nullable = false)
-  private Integer takeProfitPercentage;
-  @Column(nullable = false)
-  private Integer stopLossPercentage;
+  /** Take-profit distance in percent (1.5 = 1.5%): the FIXED target, or where TRAIL_AFTER_TARGET tightens. */
+  @Column(nullable = false, precision = 6, scale = 2)
+  private BigDecimal takeProfitPercentage;
+  /** Stop distance in percent (1.5 = 1.5%) for a FIXED stop and the fixed part of FIXED_THEN_TRAIL. */
+  @Column(nullable = false, precision = 6, scale = 2)
+  private BigDecimal stopLossPercentage;
+  @Enumerated(STRING)
+  @Column(nullable = false, length = 20)
+  @Builder.Default
+  private StopMode stopMode = StopMode.FIXED;
+  /** Trail distance in percent for TRAILING and FIXED_THEN_TRAIL; when empty, stopLossPercentage is used. */
+  @Column(precision = 6, scale = 2)
+  private BigDecimal trailingStopPercentage;
+  /** FIXED_THEN_TRAIL: the profit in percent from the entry at which the fixed stop starts trailing. */
+  @Column(precision = 6, scale = 2)
+  private BigDecimal trailActivationPercentage;
+  @Enumerated(STRING)
+  @Column(nullable = false, length = 20)
+  @Builder.Default
+  private TakeProfitMode takeProfitMode = TakeProfitMode.FIXED;
+  /** TRAIL_AFTER_TARGET: the tight trail in percent the stop switches to once the target is reached. */
+  @Column(precision = 6, scale = 2)
+  private BigDecimal lockInTrailingPercentage;
   /** Only ACTIVE strategies open positions; STOPPED ones may still close them; DELETED ones do nothing. */
   @Enumerated(STRING)
   @Column(nullable = false, length = 20)

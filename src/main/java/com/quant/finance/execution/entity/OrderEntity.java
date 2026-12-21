@@ -5,6 +5,8 @@ import static jakarta.persistence.EnumType.STRING;
 import com.ib.client.OrderStatus;
 import com.ib.client.OrderType;
 import com.ib.client.Types;
+import com.quant.finance.execution.enums.StopMode;
+import com.quant.finance.execution.enums.TakeProfitMode;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -75,6 +77,31 @@ public class OrderEntity {
   private BigDecimal takeProfitPrice;
   @Column(precision = 15, scale = 2)
   private BigDecimal stopLossPrice;
+  /**
+   * Set on entry orders that get protective children, and on those children: how the stop behaves. An entry with it
+   * gets a bracket; an exit order (and anything placed before this existed) has none.
+   */
+  @Enumerated(STRING)
+  @Column(length = 20)
+  private StopMode stopMode;
+  @Enumerated(STRING)
+  @Column(length = 20)
+  private TakeProfitMode takeProfitMode;
+  /** A TRAIL child's trail in percent, as sent to IB. */
+  @Column(precision = 6, scale = 2)
+  private BigDecimal trailingPercent;
+  /** An adjustable stop's trigger: when the price reaches it, IB turns the stop into a trailing stop. */
+  @Column(precision = 15, scale = 4)
+  private BigDecimal triggerPrice;
+  /** The stop price the adjustment starts trailing from. */
+  @Column(precision = 15, scale = 4)
+  private BigDecimal adjustedStopPrice;
+  /** The trail in percent after the adjustment. */
+  @Column(precision = 6, scale = 2)
+  private BigDecimal adjustedTrailingPercent;
+  /** A trailing stop's current stop price, as IB last reported it (openOrder). */
+  @Column(precision = 15, scale = 4)
+  private BigDecimal reportedStopPrice;
   private LocalDateTime submittedAt;
   private LocalDateTime filledAt;
   @CreationTimestamp

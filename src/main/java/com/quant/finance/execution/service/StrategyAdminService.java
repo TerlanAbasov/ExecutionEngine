@@ -4,6 +4,8 @@ import com.quant.finance.execution.dto.api.StrategyDto;
 import com.quant.finance.execution.dto.api.StrategyRequest;
 import com.quant.finance.execution.dto.api.StrategyStatsDto;
 import com.quant.finance.execution.entity.StrategyEntity;
+import com.quant.finance.execution.enums.StopMode;
+import com.quant.finance.execution.enums.TakeProfitMode;
 import com.quant.finance.execution.enums.StrategyStatus;
 import com.quant.finance.execution.repository.ExecutionRepository;
 import com.quant.finance.execution.repository.OrderRepository;
@@ -118,7 +120,24 @@ public class StrategyAdminService {
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Strategy " + id + " not found"));
   }
 
+  /**
+   * Copies the request onto the strategy. The protective-order settings are checked first (400 with the reason), so a
+   * strategy that can't protect its entries is never saved. Omitted modes mean FIXED.
+   */
   private static void apply(StrategyEntity strategy, StrategyRequest request) {
+    StopMode stopMode = request.stopMode() != null ? request.stopMode() : StopMode.FIXED;
+    TakeProfitMode takeProfitMode = request.takeProfitMode() != null ? request.takeProfitMode() : TakeProfitMode.FIXED;
+    ProtectiveOrders.problem(new ProtectiveOrders.Settings(stopMode, request.stopLossPercentage(),
+            request.trailingStopPercentage(), request.trailActivationPercentage(), takeProfitMode,
+            request.takeProfitPercentage(), request.lockInTrailingPercentage()))
+        .ifPresent(reason -> {
+          throw new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
+        });
+    strategy.setStopMode(stopMode);
+    strategy.setTrailingStopPercentage(request.trailingStopPercentage());
+    strategy.setTrailActivationPercentage(request.trailActivationPercentage());
+    strategy.setTakeProfitMode(takeProfitMode);
+    strategy.setLockInTrailingPercentage(request.lockInTrailingPercentage());
     strategy.setType(request.type());
     strategy.setPositionType(request.positionType());
     strategy.setBuyOrderType(request.buyOrderType());

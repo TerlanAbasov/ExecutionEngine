@@ -69,4 +69,40 @@ class IBErrorHandlerTest {
 
     verify(marketData, never()).onConnectionLost(anyString());
   }
+
+  private static com.quant.finance.execution.entity.OrderEntity protectiveStop() {
+    return com.quant.finance.execution.entity.OrderEntity.builder()
+        .brokerOrderId(102)
+        .parentOrderId(100)
+        .symbol("AAPL")
+        .action(com.ib.client.Types.Action.SELL)
+        .orderType(com.ib.client.OrderType.TRAIL)
+        .build();
+  }
+
+  @Test
+  void aRejectedProtectiveOrderRaisesTheAlarmEvenRightAfterAnotherNotice() {
+    ApplicationProperties properties = new ApplicationProperties();
+    properties.getParams().setIbNotificationCooldown(3_600_000L); // throttled: only the first plain notice goes out
+    handler = new IBErrorHandler(orders, notifications, properties, marketData);
+    when(marketData.onError(anyInt(), anyInt(), anyString())).thenReturn(false);
+    when(orders.findByBrokerOrderId(17)).thenReturn(Optional.empty());
+    when(orders.findByBrokerOrderId(102)).thenReturn(Optional.of(protectiveStop()));
+
+    handler.handleError(17, 0L, 110, "The price does not conform to the minimum price variation", null);
+    handler.handleError(102, 0L, 201, "Order rejected - reason: invalid trailing percent", null);
+
+    verify(notifications).notify(contains("PROTECTIVE ORDER PROBLEM for AAPL"));
+  }
+
+  @Test
+  void aTooLateCancelOfAProtectiveOrderIsNoAlarm() {
+    when(marketData.onError(anyInt(), anyInt(), anyString())).thenReturn(false);
+    when(orders.findByBrokerOrderId(102)).thenReturn(Optional.of(protectiveStop()));
+
+    handler.handleError(102, 0L, 10148, "OrderId 102 that needs to be cancelled can not be cancelled, state: Filled",
+        null);
+
+    verify(notifications, never()).notify(contains("PROTECTIVE ORDER PROBLEM"));
+  }
 }
