@@ -54,7 +54,6 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.POST, "/api/v1/alerts/tv-hook").permitAll()
             .requestMatchers("/error", "/actuator/health/**", "/v3/api-docs/**", "/swagger-ui/**",
                 "/swagger-ui.html").permitAll()
-
             .requestMatchers(HttpMethod.POST, "/api/v1/trades/command").hasAnyRole(SERVICE, USER, ADMIN)
             .requestMatchers(HttpMethod.GET, "/api/v1/engine/status").hasAnyRole(SERVICE, USER, ADMIN)
             .requestMatchers(HttpMethod.GET, "/api/v1/market-data/**").hasAnyRole(SERVICE, USER, ADMIN)
