@@ -3,6 +3,7 @@ package com.quant.finance.execution.marketdata;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -231,7 +232,36 @@ class LiveBarFeedTest {
 
     assertThat(eventNames()).contains(LiveBarFeed.STALE);
     verify(marketData).cancelStream(ids.get("AAPL@1Min"));
-    verify(notifications).notify(contains("AAPL"));
+    verify(notifications).notify(contains("went quiet for [AAPL @ 1Min]"));
+  }
+
+  @Test
+  void aStreamThatJustRestartedDoesNotCountAsUpdating() {
+    streaming(bar("2026-12-07T15:00:00Z", 100), "AAPL");
+    clock.advance(Duration.ofSeconds(config.getStaleAfterSeconds() / 2));
+    feed.replaceSubscriptions(BarSize.MIN1, List.of("AAPL", "MSFT"), "test");
+    feed.reconcile();
+    listeners.get("MSFT@1Min").onReady(); // opened later, as a restarted stream is
+
+    clock.advance(Duration.ofSeconds(config.getStaleAfterSeconds() / 2 + 1)); // AAPL quiet, MSFT only just ready
+    feed.tick();
+    feed.reconcile();
+
+    assertThat(eventNames()).doesNotContain(LiveBarFeed.STALE);
+    verify(marketData, never()).cancelStream(anyInt());
+  }
+
+  @Test
+  void noUpdateOnAnyStreamInRegularHoursIsReportedOnceAsAMissingSubscription() {
+    streaming(bar("2026-12-07T15:00:00Z", 100), "AAPL", "MSFT");
+
+    clock.advance(Duration.ofSeconds(config.getStaleAfterSeconds() + 1));
+    feed.tick();
+    clock.advance(Duration.ofMinutes(1));
+    feed.tick();
+
+    verify(notifications, times(1)).notify(contains("real-time market data subscription"));
+    assertThat(eventNames()).doesNotContain(LiveBarFeed.STALE);
   }
 
   @Test
