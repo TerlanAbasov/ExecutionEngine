@@ -1,22 +1,23 @@
 package com.quant.finance.execution.schedule;
 
-import com.quant.finance.execution.service.ProtectionGuard;
+import com.quant.finance.execution.service.OpenOrderReconciler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Runs the stop check: first 30 s after startup (positions and open orders are known by then), then every minute.
+ * First 30 s after startup (positions are known by then), then every minute: asks IB for its open orders; when the
+ * list ends, the order table is reconciled with it and the stop check runs (see OpenOrderReconciler).
  */
 @Component
 @RequiredArgsConstructor
 public class StopCoverageScheduler {
 
-  private final ProtectionGuard protectionGuard;
+  private final OpenOrderReconciler openOrderReconciler;
 
   @Scheduled(initialDelayString = "${application.params.stopCheckInitialDelay:30000}",
       fixedDelayString = "${application.params.stopCheckDelay:60000}")
   public void checkStops() {
-    protectionGuard.checkStopCoverage();
+    openOrderReconciler.refresh();
   }
 }

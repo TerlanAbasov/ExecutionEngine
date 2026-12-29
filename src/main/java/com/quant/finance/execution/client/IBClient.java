@@ -239,6 +239,12 @@ public class IBClient {
     eClientSocket.reqOpenOrders();
   }
 
+  /** Open orders of every client and TWS; each comes back through openOrder, then openOrderEnd. */
+  public void requestAllOpenOrders() {
+    log.debug("Requesting all open orders");
+    eClientSocket.reqAllOpenOrders();
+  }
+
   public void requestAccountUpdates() {
     log.info("Requesting Account Updates");
     eClientSocket.reqAccountUpdates(true, properties.getAccount().getId());

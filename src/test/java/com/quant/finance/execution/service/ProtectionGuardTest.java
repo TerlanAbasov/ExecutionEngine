@@ -158,6 +158,34 @@ class ProtectionGuardTest {
   }
 
   @Test
+  void aStopEnteredInTwsCountsAndNoBackupIsAdded() {
+    when(positions.getAll()).thenReturn(java.util.List.of(position(115)));
+    when(orders.findCancellableOrdersBySymbol("SNDK")).thenReturn(java.util.List.of());
+    var twsStop = new OpenOrderReconciler.IbOpenOrder(0, 0, "SNDK", Types.Action.SELL, OrderType.STP, 115, "Submitted");
+
+    guard.checkStopCoverage(java.util.List.of(twsStop));
+
+    verify(ib, never()).placeOrder(any(), any());
+    verify(notifications, never()).notify(anyString());
+  }
+
+  @Test
+  void ourOwnStopListedByIbIsNotCountedTwice() {
+    com.quant.finance.execution.config.ApplicationProperties props =
+        new com.quant.finance.execution.config.ApplicationProperties();
+    props.getClient().getGateway().setId(7);
+    ReflectionTestUtils.setField(guard, "properties", props);
+    when(positions.getAll()).thenReturn(java.util.List.of(position(115)));
+    when(orders.findCancellableOrdersBySymbol("SNDK")).thenReturn(java.util.List.of(working(102, OrderType.STP, 60)));
+    when(orders.findBySymbol("SNDK")).thenReturn(java.util.List.of(filledEntryWithStop(100, "77.37")));
+    var ours = new OpenOrderReconciler.IbOpenOrder(102, 7, "SNDK", Types.Action.SELL, OrderType.STP, 60, "Submitted");
+
+    guard.checkStopCoverage(java.util.List.of(ours));
+
+    assertThat(sentOrder().totalQuantity().longValue()).isEqualTo(55);
+  }
+
+  @Test
   void theCheckWaitsForIb() {
     when(ib.isConnected()).thenReturn(false);
     when(positions.getAll()).thenReturn(java.util.List.of(position(115)));

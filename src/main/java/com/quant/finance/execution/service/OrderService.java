@@ -255,6 +255,15 @@ public class OrderService {
     repository.save(order);
   }
 
+  /** A row the table held as working but IB no longer lists as open (see OpenOrderReconciler). */
+  public void markGoneFromIb(OrderEntity order, String reason) {
+    order.setStatus(OrderStatus.Cancelled);
+    order.setErrorMessage(truncate(reason));
+    repository.save(order);
+    eventPublisher.publishEvent(new OrderUpdatedEvent(order.getId(), order.getBrokerOrderId(), order.getSymbol(),
+        order.getStatus().name()));
+  }
+
   private static String truncate(String text) {
     return text.length() <= 250 ? text : text.substring(0, 250);
   }

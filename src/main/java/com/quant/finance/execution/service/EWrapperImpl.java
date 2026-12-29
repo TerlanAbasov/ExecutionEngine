@@ -58,6 +58,9 @@ public class EWrapperImpl implements EWrapper {
   private final IBErrorHandler ibErrorHandler;
   private final AccountService accountService;
   private final IbMarketDataService marketDataService;
+  @org.springframework.beans.factory.annotation.Autowired
+  @org.springframework.context.annotation.Lazy
+  private OpenOrderReconciler openOrderReconciler;
 
   @Override
   public void tickPrice(int requestId, int field, double price, TickAttrib tickAttrib) {
@@ -112,6 +115,9 @@ public class EWrapperImpl implements EWrapper {
       if (trailStop > 0 && trailStop != Double.MAX_VALUE) {
         orderService.recordReportedStop(id, trailStop);
       }
+      if (openOrderReconciler != null) {
+        openOrderReconciler.onOpenOrder(id, contract, order, orderState);
+      }
     }
   }
 
@@ -122,6 +128,9 @@ public class EWrapperImpl implements EWrapper {
   @Override
   public void openOrderEnd() {
     log.info("OPEN ORDER END");
+    if (openOrderReconciler != null) {
+      openOrderReconciler.onOpenOrderEnd();
+    }
   }
 
   @Override
