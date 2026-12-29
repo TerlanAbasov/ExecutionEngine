@@ -342,11 +342,12 @@ public class OrderService {
   }
 
   /**
-   * A plain stop replacing a rejected protective stop of {@code entry}: same price and quantity, kept as a child of
-   * the entry so an exit cancels it like the stop it replaces.
+   * A plain stop protecting {@code quantity} of what {@code entry} opened (replacing a rejected stop, or covering a
+   * position the stop check found without one), kept as a child of the entry so an exit cancels it like the stop it
+   * replaces.
    */
   @Transactional
-  public OrderEntity buildAndSaveBackupStop(OrderEntity entry, BigDecimal stopPrice, Action action) {
+  public OrderEntity buildAndSaveBackupStop(OrderEntity entry, BigDecimal stopPrice, Action action, double quantity) {
     OrderEntity order = OrderEntity.builder()
         .brokerOrderId(IBClient.getNextOrderId())
         .alert(entry.getAlert())
@@ -354,7 +355,7 @@ public class OrderService {
         .symbol(entry.getSymbol())
         .contractId(entry.getContractId())
         .action(action)
-        .quantity(entry.getQuantity())
+        .quantity(quantity)
         .status(ApiPending)
         .orderType(OrderType.STP)
         .parentOrderId(entry.getBrokerOrderId())

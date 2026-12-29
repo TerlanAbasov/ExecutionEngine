@@ -57,8 +57,8 @@ class TelegramMenuTest {
   @Test
   void theMainMenuLeadsToEveryCategoryAndTheEngine() {
     assertThat(data(TelegramMenu.homeButtons())).containsExactly(
-        TelegramMenu.CAT + "PORTFOLIO", TelegramMenu.CAT + "ORDERS", TelegramMenu.CAT + "ACCOUNT",
-        EngineControlMenu.MENU, LiveStreamsMenu.LIST);
+        TelegramMenu.CAT + "TRADE", TelegramMenu.CAT + "PORTFOLIO", TelegramMenu.CAT + "ORDERS",
+        TelegramMenu.CAT + "ACCOUNT", EngineControlMenu.MENU, LiveStreamsMenu.LIST);
   }
 
   @Test
@@ -189,6 +189,54 @@ class TelegramMenuTest {
     assertThat(sent.getValue().getText()).contains("ExecutionEngine").contains("/menu");
     assertThat(data((InlineKeyboardMarkup) sent.getValue().getReplyMarkup()))
         .isEqualTo(data(TelegramMenu.homeButtons()));
+  }
+
+  @Test
+  void theTradeSectionOffersBuySellAndClosing() throws Exception {
+    menu.onCallback(press(TelegramMenu.CAT + "TRADE"), "telegram:1");
+
+    assertThat(data(lastEdit().getReplyMarkup())).containsExactly(
+        TelegramMenu.HELP + "BUY", TelegramMenu.HELP + "SELL", TelegramMenu.PICK + "CLOSE_POSITION",
+        TelegramMenu.ASK + "CLOSE_ALL", TelegramMenu.HOME);
+  }
+
+  @Test
+  void buyShowsHowToTypeATrade() throws Exception {
+    menu.onCallback(press(TelegramMenu.HELP + "BUY"), "telegram:1");
+
+    assertThat(lastEdit().getText()).contains("/buy AAPL 10").contains("sl 180 tp 200");
+    verify(dispatcher, never()).dispatch(any());
+  }
+
+  @Test
+  void closeAPositionListsOpenPositionsAsksThenClosesThePickedOne() throws Exception {
+    when(positions.getAll()).thenReturn(List.of(position("SNDK", 4004, 115.0), position("TSLA", 3003, 0.0)));
+
+    menu.onCallback(press(TelegramMenu.PICK + "CLOSE_POSITION"), "telegram:1");
+    EditMessageText list = lastEdit();
+    assertThat(list.getReplyMarkup().getKeyboard()).extracting(row -> row.get(0).getText())
+        .containsExactly("SNDK · 115 · STK", "⬅ Trade");
+    String sndk = list.getReplyMarkup().getKeyboard().get(0).get(0).getCallbackData();
+    assertThat(sndk).isEqualTo(TelegramMenu.ASK + "CLOSE_POSITION:SNDK");
+
+    menu.onCallback(press(sndk), "telegram:1");
+    assertThat(lastEdit().getText()).contains("Close a position").contains("SNDK · 115");
+    verify(dispatcher, never()).dispatch(any());
+
+    when(dispatcher.dispatch(any())).thenReturn(CommandResult.accepted("🔻 closing SNDK", "t1"));
+    menu.onCallback(press(TelegramMenu.OK + "CLOSE_POSITION:SNDK:" + NOW.getEpochSecond()), "telegram:1");
+
+    TradeCommandDto sent = sentCommand();
+    assertThat(sent.getCommand()).isEqualTo(BotCommand.CLOSE_POSITION);
+    assertThat(sent.getIdentifier()).isEqualTo("SNDK");
+    assertThat(lastEdit().getText()).contains("closing SNDK");
+  }
+
+  @Test
+  void closeAllStillGoesBackToPortfolio() throws Exception {
+    menu.onCallback(press(TelegramMenu.ASK + "CLOSE_ALL"), "telegram:1");
+
+    assertThat(data(lastEdit().getReplyMarkup())).contains(TelegramMenu.CAT + "PORTFOLIO");
   }
 
   @Test

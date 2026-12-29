@@ -25,7 +25,11 @@ import io.micrometer.context.ContextSnapshotFactory;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import java.math.BigDecimal;
+import com.quant.finance.execution.enums.StopMode;
+import com.quant.finance.execution.enums.TakeProfitMode;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -39,9 +43,11 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Places a manual stock order exactly as the operator entered it: quantity, order type, prices and time in force are
- * used as given; there is no strategy sizing and no take-profit/stop-loss bracket. The order row is saved first (so
- * the caller gets its id at once), then the contract is looked up at IB and the order sent; if that fails the row is
- * marked Inactive with the reason.
+ * used as given; there is no strategy sizing. With a stop-loss (and optionally a take profit) it goes out as a
+ * bracket, like a strategy's entry: the order held, the take profit held, the stop last transmitting all three; the
+ * entry is then protected by ProtectionGuard like any other. The order row is saved first (so the caller gets its id
+ * at once), then the contract is looked up at IB and the order sent; if that fails the row is marked Inactive with
+ * the reason.
  */
 @Slf4j
 @Service
@@ -68,11 +74,13 @@ public class ManualOrderService {
   private final ApplicationEventPublisher eventPublisher;
   private final Tracer tracer;
   private final IBClient ibClient;
+  private final OrderService orderService;
 
   public ManualOrderService(OrderRepository orderRepository, StrategyRepository strategyRepository,
                             PositionService positionService, KillSwitchGuard killSwitchGuard,
                             ContractService contractService, NotificationService notificationService,
-                            ApplicationEventPublisher eventPublisher, Tracer tracer, @Lazy IBClient ibClient) {
+                            ApplicationEventPublisher eventPublisher, Tracer tracer, @Lazy IBClient ibClient,
+                            OrderService orderService) {
     this.orderRepository = orderRepository;
     this.strategyRepository = strategyRepository;
     this.positionService = positionService;
@@ -82,6 +90,7 @@ public class ManualOrderService {
     this.eventPublisher = eventPublisher;
     this.tracer = tracer;
     this.ibClient = ibClient;
+    this.orderService = orderService;
   }
 
   /**
@@ -92,6 +101,10 @@ public class ManualOrderService {
     String symbol = request.symbol().trim().toUpperCase(Locale.ROOT);
     TimeInForce tif = request.tif() != null ? request.tif() : TimeInForce.DAY;
     validate(request, tif);
+    if (request.protectedEntry() && reducesPosition(symbol, request.side(), request.quantity())) {
+      throw badRequest("A stop-loss or take profit is only for an order that opens or adds to a position; this one "
+          + "reduces the " + symbol + " position");
+    }
 
     StrategyEntity strategy = null;
     if (StringUtils.isNotBlank(request.strategy())) {
@@ -120,13 +133,18 @@ public class ManualOrderService {
         .orderType(request.orderType())
         .quantity(request.quantity())
         .limitPrice(request.limitPrice())
-        .stopLossPrice(request.stopPrice())
+        .stopLossPrice(request.protectedEntry() ? request.stopLossPrice() : request.stopPrice())
+        .takeProfitPrice(request.takeProfitPrice())
+        .stopMode(request.stopLossPrice() != null ? StopMode.FIXED : null)
+        .takeProfitMode(request.stopLossPrice() == null ? null
+            : request.takeProfitPrice() != null ? TakeProfitMode.FIXED : TakeProfitMode.NONE)
         .traceId(currentTraceId())
         .createdBy(user)
         .build());
-    log.info("Manual order {}: {} {} {} {} tif={} limit={} stop={} strategy={} by {}", order.getBrokerOrderId(),
-        request.side(), request.quantity(), symbol, request.orderType(), tif, request.limitPrice(),
-        request.stopPrice(), strategy != null ? strategy.getName() : "-", user);
+    log.info("Manual order {}: {} {} {} {} tif={} limit={} stop={} stopLoss={} takeProfit={} strategy={} by {}",
+        order.getBrokerOrderId(), request.side(), request.quantity(), symbol, request.orderType(), tif,
+        request.limitPrice(), request.stopPrice(), request.stopLossPrice(), request.takeProfitPrice(),
+        strategy != null ? strategy.getName() : "-", user);
 
     ContextSnapshot trace = CONTEXT_SNAPSHOTS.captureAll();
     contractService.requestContract(symbol, "STK")
@@ -154,20 +172,55 @@ public class ManualOrderService {
         order.lmtPrice(limit);
         entity.setLimitPrice(BigDecimal.valueOf(limit));
       }
-      if (entity.getStopLossPrice() != null) {
+      if (needsStop(entity.getOrderType()) && entity.getStopLossPrice() != null) {
         double stop = EngineUtil.snapToTick(entity.getStopLossPrice().doubleValue(), details);
         order.auxPrice(stop);
         entity.setStopLossPrice(BigDecimal.valueOf(stop));
       }
-      order.transmit(true);
+      List<ProtectiveOrders.Child> protection = protection(entity, details);
+      order.transmit(protection.isEmpty());
 
       entity.setContractId(contract.conid());
       orderRepository.save(entity);
       ibClient.placeOrder(contract, order);
+
+      Action closing = entity.getAction() == Action.BUY ? Action.SELL : Action.BUY;
+      for (int i = 0; i < protection.size(); i++) {
+        ProtectiveOrders.Child child = protection.get(i);
+        OrderEntity childEntity = orderService.buildAndSaveChildOrder(entity, child, closing);
+        ibClient.placeOrder(contract, StockTradeExecutor.createChildOrder(childEntity, child, order,
+            i == protection.size() - 1));
+      }
+      if (!protection.isEmpty()) {
+        log.info("Manual order {} for {} sent as a bracket: {}", entity.getBrokerOrderId(), entity.getSymbol(),
+            protection);
+      }
     } catch (Exception e) {
       log.error("Manual order {} could not be sent", entity.getBrokerOrderId(), e);
       fail(entity, "Could not send the order: " + e.getMessage());
     }
+  }
+
+  /** The take profit (if any) and the stop of a protected manual entry, on the tick; empty without a stop-loss. */
+  private static List<ProtectiveOrders.Child> protection(OrderEntity entity, ContractDetails details) {
+    if (entity.getStopMode() == null) {
+      return List.of();
+    }
+    List<ProtectiveOrders.Child> children = new ArrayList<>();
+    if (entity.getTakeProfitPrice() != null) {
+      BigDecimal target = BigDecimal.valueOf(EngineUtil.snapToTick(entity.getTakeProfitPrice().doubleValue(), details));
+      entity.setTakeProfitPrice(target);
+      children.add(new ProtectiveOrders.Child(ProtectiveOrders.Role.TAKE_PROFIT, OrderType.LMT, target, null, null,
+          null, null));
+    }
+    BigDecimal stop = BigDecimal.valueOf(EngineUtil.snapToTick(entity.getStopLossPrice().doubleValue(), details));
+    entity.setStopLossPrice(stop);
+    children.add(new ProtectiveOrders.Child(ProtectiveOrders.Role.STOP, OrderType.STP, null, stop, null, null, stop));
+    return children;
+  }
+
+  private static boolean needsStop(OrderType type) {
+    return type == OrderType.STP || type == OrderType.STP_LMT;
   }
 
   private void fail(OrderEntity order, String reason) {
@@ -206,6 +259,35 @@ public class ManualOrderService {
     }
     if (!TIME_IN_FORCE.contains(tif)) {
       throw badRequest("Time in force " + tif + " isn't supported here; use DAY, GTC, IOC, OPG or FOK");
+    }
+    validateProtection(request);
+  }
+
+  /** A stop-loss below (BUY) or above (SELL) the limit and the take profit; protection only on MKT and LMT. */
+  private static void validateProtection(ManualOrderRequest request) {
+    if (!request.protectedEntry()) {
+      return;
+    }
+    if (request.orderType() != OrderType.MKT && request.orderType() != OrderType.LMT) {
+      throw badRequest("A stop-loss or take profit goes only with a MKT or LMT order");
+    }
+    if (request.stopLossPrice() == null) {
+      throw badRequest("A take profit needs a stop-loss too: no position is opened without its stop");
+    }
+    boolean buy = request.side() == Action.BUY;
+    BigDecimal stop = request.stopLossPrice();
+    for (BigDecimal above : java.util.stream.Stream.of(request.limitPrice(), request.takeProfitPrice())
+        .filter(java.util.Objects::nonNull).toList()) {
+      if (buy ? stop.compareTo(above) >= 0 : stop.compareTo(above) <= 0) {
+        throw badRequest("The stop-loss " + stop.toPlainString() + " must be " + (buy ? "below" : "above")
+            + " the limit and take-profit prices for a " + request.side());
+      }
+    }
+    if (request.limitPrice() != null && request.takeProfitPrice() != null
+        && (buy ? request.takeProfitPrice().compareTo(request.limitPrice()) <= 0
+            : request.takeProfitPrice().compareTo(request.limitPrice()) >= 0)) {
+      throw badRequest("The take profit must be " + (buy ? "above" : "below") + " the limit price for a "
+          + request.side());
     }
   }
 
