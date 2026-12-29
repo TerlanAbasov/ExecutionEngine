@@ -24,8 +24,9 @@ public class ExecutionService {
   private final OrderRepository orderRepository;
 
   public void execDetails(int id, Contract contract, Execution execution) {
-    log.info("EXECUTION DETAILS. OrderId={}, Price={}, Shares={}", execution.orderId(),
-        execution.price(), execution.shares());
+    log.info("EXECUTION DETAILS. OrderId={}, Price={}, Shares={}, symbol={}, side={}, cumQty={}, avgPrice={}, "
+            + "time={}, execId={}", execution.orderId(), execution.price(), execution.shares(), contract.symbol(),
+        execution.side(), execution.cumQty(), execution.avgPrice(), execution.time(), execution.execId());
 
     OrderEntity order =
         orderRepository.findByBrokerOrderId(execution.orderId())
