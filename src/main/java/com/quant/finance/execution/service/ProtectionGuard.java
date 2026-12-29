@@ -61,6 +61,9 @@ public class ProtectionGuard {
   @Lazy
   @Autowired
   private IBClient ibClient;
+  /** For the engine's IB client id: a stop listed by IB under another client was placed elsewhere (e.g. TWS). */
+  @Autowired
+  private com.quant.finance.execution.config.ApplicationProperties properties;
 
   private static final Duration UNPROTECTED_ALERT_EVERY = Duration.ofMinutes(30);
   private static final Set<OrderType> STOP_TYPES =
@@ -204,7 +207,15 @@ public class ProtectionGuard {
    * without one, it is reported (at most every 30 minutes per symbol). A symbol with a working market exit is left
    * alone: it is being closed, and a stop placed now could fill after it and open the opposite position.
    */
-  public synchronized void checkStopCoverage() {
+  public void checkStopCoverage() {
+    checkStopCoverage(List.of());
+  }
+
+  /**
+   * The check, also counting the stops in {@code ibOpenOrders} (IB's list of open orders) that the engine didn't place
+   * itself, such as a stop entered in TWS.
+   */
+  public synchronized void checkStopCoverage(List<OpenOrderReconciler.IbOpenOrder> ibOpenOrders) {
     if (ibClient == null || !ibClient.isConnected()) {
       log.debug("Stop check skipped: IB not connected");
       return;
@@ -217,7 +228,7 @@ public class ProtectionGuard {
       }
       checked++;
       try {
-        checkPosition(position);
+        checkPosition(position, ibOpenOrders);
       } catch (RuntimeException e) {
         log.error("Stop check of {} failed", position.getSymbol(), e);
       }
@@ -225,7 +236,7 @@ public class ProtectionGuard {
     log.debug("Stop check: {} stock position(s) checked", checked);
   }
 
-  private void checkPosition(Position position) {
+  private void checkPosition(Position position, List<OpenOrderReconciler.IbOpenOrder> ibOpenOrders) {
     String symbol = position.getSymbol();
     double held = position.getQuantity();
     Action closing = held > 0 ? Action.SELL : Action.BUY;
@@ -241,6 +252,17 @@ public class ProtectionGuard {
         .filter(o -> STOP_TYPES.contains(o.getOrderType()) && o.getQuantity() != null)
         .mapToDouble(OrderEntity::getQuantity)
         .sum();
+    Set<Integer> known = working.stream().map(OrderEntity::getBrokerOrderId).collect(java.util.stream.Collectors.toSet());
+    List<OpenOrderReconciler.IbOpenOrder> placedElsewhere = ibOpenOrders.stream()
+        .filter(o -> symbol.equals(o.symbol()) && o.action() == closing && STOP_TYPES.contains(o.type())
+            && (o.clientId() != ourClientId() || !known.contains(o.orderId())))
+        .toList();
+    if (!placedElsewhere.isEmpty()) {
+      double elsewhere = placedElsewhere.stream().mapToDouble(OpenOrderReconciler.IbOpenOrder::quantity).sum();
+      log.info("Stop check: {} also has {} share(s) of stops working at IB that the engine didn't place: {}", symbol,
+          elsewhere, placedElsewhere);
+      covered += elsewhere;
+    }
     if (covered >= Math.abs(held)) {
       lastUnprotectedAlert.remove(symbol);
       return;
@@ -268,6 +290,11 @@ public class ProtectionGuard {
           + (covered > 0 ? " for " + quantity(missing) + " of its shares" : "")
           + " and no planned stop price to place one. Add a stop or close it (Trade menu / EngineUI).");
     }
+  }
+
+  private int ourClientId() {
+    Integer id = properties == null ? null : properties.getClient().getGateway().getId();
+    return id != null ? id : 0;
   }
 
   private static String quantity(double quantity) {
