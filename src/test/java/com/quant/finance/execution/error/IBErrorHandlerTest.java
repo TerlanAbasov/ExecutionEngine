@@ -1,5 +1,7 @@
 package com.quant.finance.execution.error;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
@@ -13,6 +15,7 @@ import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.marketdata.IbMarketDataService;
 import com.quant.finance.execution.service.NotificationService;
 import com.quant.finance.execution.service.OrderService;
+import com.quant.finance.execution.service.ProtectionGuard;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +25,7 @@ class IBErrorHandlerTest {
   private OrderService orders;
   private NotificationService notifications;
   private IbMarketDataService marketData;
+  private ProtectionGuard guard;
   private IBErrorHandler handler;
 
   @BeforeEach
@@ -29,9 +33,10 @@ class IBErrorHandlerTest {
     orders = mock(OrderService.class);
     notifications = mock(NotificationService.class);
     marketData = mock(IbMarketDataService.class);
+    guard = mock(ProtectionGuard.class);
     ApplicationProperties properties = new ApplicationProperties();
     properties.getParams().setIbNotificationCooldown(0L);
-    handler = new IBErrorHandler(orders, notifications, properties, marketData);
+    handler = new IBErrorHandler(orders, notifications, properties, marketData, guard);
   }
 
   @Test
@@ -84,7 +89,7 @@ class IBErrorHandlerTest {
   void aRejectedProtectiveOrderRaisesTheAlarmEvenRightAfterAnotherNotice() {
     ApplicationProperties properties = new ApplicationProperties();
     properties.getParams().setIbNotificationCooldown(3_600_000L); // throttled: only the first plain notice goes out
-    handler = new IBErrorHandler(orders, notifications, properties, marketData);
+    handler = new IBErrorHandler(orders, notifications, properties, marketData, guard);
     when(marketData.onError(anyInt(), anyInt(), anyString())).thenReturn(false);
     when(orders.findByBrokerOrderId(17)).thenReturn(Optional.empty());
     when(orders.findByBrokerOrderId(102)).thenReturn(Optional.of(protectiveStop()));
@@ -104,5 +109,34 @@ class IBErrorHandlerTest {
         null);
 
     verify(notifications, never()).notify(contains("PROTECTIVE ORDER PROBLEM"));
+  }
+
+  @Test
+  void aRejectedProtectiveOrderGoesToTheGuardWithIbsAdvancedReason() {
+    when(marketData.onError(anyInt(), anyInt(), anyString())).thenReturn(false);
+    com.quant.finance.execution.entity.OrderEntity stop = protectiveStop();
+    when(orders.findByBrokerOrderId(102)).thenReturn(Optional.of(stop));
+
+    handler.handleError(102, 0L, 201, "Order rejected - reason:Invalid value in field # 6269", "{\"reason\":\"x\"}");
+
+    verify(guard).onProtectiveRejected(org.mockito.ArgumentMatchers.eq(stop), contains("advanced={\"reason\":\"x\"}"));
+  }
+
+  @Test
+  void otherErrorsOfAProtectiveOrderOnlyRaiseTheAlarm() {
+    when(marketData.onError(anyInt(), anyInt(), anyString())).thenReturn(false);
+    when(orders.findByBrokerOrderId(102)).thenReturn(Optional.of(protectiveStop()));
+
+    handler.handleError(102, 0L, 110, "The price does not conform to the minimum price variation", null);
+
+    verify(notifications).notify(contains("PROTECTIVE ORDER PROBLEM"));
+    verify(guard, never()).onProtectiveRejected(any(), anyString());
+  }
+
+  @Test
+  void reconnectWaitsDoubleUpToTheConfiguredMaximum() {
+    assertThat(IBErrorHandler.FIRST_RECONNECT_DELAY_MS).isEqualTo(5_000);
+    assertThat(IBErrorHandler.nextReconnectDelay(5_000, 600_000)).isEqualTo(10_000);
+    assertThat(IBErrorHandler.nextReconnectDelay(400_000, 600_000)).isEqualTo(600_000);
   }
 }

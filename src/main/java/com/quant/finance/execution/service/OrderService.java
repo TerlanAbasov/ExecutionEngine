@@ -143,6 +143,7 @@ public class OrderService {
     }
 
     order = repository.save(order);
+    logBuilt(order, strategy, existingQuantity);
 
     return order;
   }
@@ -187,8 +188,24 @@ public class OrderService {
     }
 
     order = repository.save(order);
+    logBuilt(order, strategy, existingQuantity);
 
     return order;
+  }
+
+  private static void logBuilt(OrderEntity order, StrategyEntity strategy, double existingQuantity) {
+    if (order.getStopMode() != null) {
+      log.info("Order {} built: ENTRY {} {} {} {} limit={} (strategy {}, maxPositionAmount={}), bar target={} "
+              + "bar stop={}, stopMode={} takeProfitMode={}", order.getBrokerOrderId(), order.getAction(),
+          order.getQuantity(), order.getSymbol(), order.getOrderType(), order.getLimitPrice(), strategy.getName(),
+          strategy.getMaxPositionAmount(), order.getTakeProfitPrice(), order.getStopLossPrice(), order.getStopMode(),
+          order.getTakeProfitMode());
+    } else {
+      log.info("Order {} built: EXIT {} {} {} {} limit={} (strategy {}, position {}, sellLimitFloor={}, "
+              + "buyLimitCeiling={})", order.getBrokerOrderId(), order.getAction(), order.getQuantity(),
+          order.getSymbol(), order.getOrderType(), order.getLimitPrice(), strategy.getName(), existingQuantity,
+          strategy.getSellLimitFloor(), strategy.getBuyLimitCeiling());
+    }
   }
 
   /**
@@ -224,12 +241,15 @@ public class OrderService {
             : null);
     entry.setTakeProfitPrice(target);
     entry.setStopLossPrice(stop.initialStop());
+    log.info("Entry {} for {} protected by {}: target={} stop starts at {}", entry.getBrokerOrderId(),
+        entry.getSymbol(), children, target, stop.initialStop());
     return repository.save(entry);
   }
 
   /** An entry that was refused before anything went to IB: it is kept as Cancelled with the reason. */
   @Transactional
   public void markNotSent(OrderEntity order, String reason) {
+    log.warn("Entry {} {} {} not sent: {}", order.getBrokerOrderId(), order.getAction(), order.getSymbol(), reason);
     order.setStatus(OrderStatus.Cancelled);
     order.setErrorMessage(truncate("Not sent: " + reason));
     repository.save(order);
@@ -282,11 +302,69 @@ public class OrderService {
    */
   @Transactional
   public int cancelProtectiveOrders(String symbol) {
+    return cancelProtectiveOrdersOlderThan(symbol, Integer.MAX_VALUE);
+  }
+
+  /**
+   * Cancels the symbol's working protective orders of entries sent before order {@code brokerOrderId} (ids only
+   * grow): an exit that filled closes those positions, not one opened after it.
+   *
+   * @return how many cancels were sent
+   */
+  @Transactional
+  public int cancelProtectiveOrdersOlderThan(String symbol, int brokerOrderId) {
     List<OrderEntity> protective = findCancellableOrdersBySymbol(symbol).stream()
-        .filter(o -> o.getParentOrderId() != null)
+        .filter(o -> o.getParentOrderId() != null && o.getParentOrderId() < brokerOrderId)
         .toList();
+    log.info("Cancelling {} protective order(s) of {} sent before {}: {}", protective.size(), symbol, brokerOrderId,
+        protective.stream().map(OrderEntity::getBrokerOrderId).toList());
     protective.forEach(this::cancelIfIsActive);
     return protective.size();
+  }
+
+  /**
+   * Cancels the symbol's working exits (no parent, no stop mode) sent after entry {@code entryBrokerOrderId}: a
+   * protective order of that entry filled, so the position is closed and an exit filling now would open the
+   * opposite one.
+   *
+   * @return how many cancels were sent
+   */
+  @Transactional
+  public int cancelWorkingExits(String symbol, int entryBrokerOrderId) {
+    List<OrderEntity> exits = findCancellableOrdersBySymbol(symbol).stream()
+        .filter(o -> o.getParentOrderId() == null && o.getStopMode() == null
+            && o.getBrokerOrderId() > entryBrokerOrderId)
+        .toList();
+    log.info("Cancelling {} working exit(s) of {} sent after entry {}: {}", exits.size(), symbol, entryBrokerOrderId,
+        exits.stream().map(OrderEntity::getBrokerOrderId).toList());
+    exits.forEach(this::cancelIfIsActive);
+    return exits.size();
+  }
+
+  /**
+   * A plain stop replacing a rejected protective stop of {@code entry}: same price and quantity, kept as a child of
+   * the entry so an exit cancels it like the stop it replaces.
+   */
+  @Transactional
+  public OrderEntity buildAndSaveBackupStop(OrderEntity entry, BigDecimal stopPrice, Action action) {
+    OrderEntity order = OrderEntity.builder()
+        .brokerOrderId(IBClient.getNextOrderId())
+        .alert(entry.getAlert())
+        .strategy(entry.getStrategy())
+        .symbol(entry.getSymbol())
+        .contractId(entry.getContractId())
+        .action(action)
+        .quantity(entry.getQuantity())
+        .status(ApiPending)
+        .orderType(OrderType.STP)
+        .parentOrderId(entry.getBrokerOrderId())
+        .stopLossPrice(stopPrice)
+        .traceId(entry.getTraceId())
+        .createdBy(ProtectionGuard.PLACER)
+        .stopMode(entry.getStopMode())
+        .takeProfitMode(entry.getTakeProfitMode())
+        .build();
+    return repository.save(order);
   }
 
   /** A trailing stop's current price as IB reported it; saved only when it changed. */
@@ -434,8 +512,6 @@ public class OrderService {
         "ORDER STATUS. orderId=%d, status=%s, filled=%d, remaining=%d, avgPrice=%f", orderId,
         status, filled.longValue(), remaining.longValue(), avgFillPrice);
 
-    log.info(message);
-
     try {
       if (status.equals(OrderStatus.Filled.name())) {
         positionService.syncronizePositions();
@@ -444,10 +520,14 @@ public class OrderService {
       }
 
       Optional<OrderEntity> order = repository.findByBrokerOrderId(orderId);
+      log.info("{} · {}", message, order.map(OrderService::describe).orElse("unknown order"));
 
       if (order.isPresent()) {
         OrderEntity orderEntity = order.get();
         boolean wasFilled = orderEntity.getStatus() == OrderStatus.Filled; // IB repeats Filled
+        if (orderEntity.getStatus() != OrderStatus.get(status)) {
+          log.info("Order {} ({}) status {} -> {}", orderId, describe(orderEntity), orderEntity.getStatus(), status);
+        }
         orderEntity.setStatus(OrderStatus.get(status));
         setDateTimes(orderEntity, status);
         repository.save(orderEntity);
@@ -456,6 +536,10 @@ public class OrderService {
         }
         eventPublisher.publishEvent(new OrderUpdatedEvent(orderEntity.getId(), orderEntity.getBrokerOrderId(),
             orderEntity.getSymbol(), orderEntity.getStatus().name()));
+        if (!wasFilled && orderEntity.getStatus() == OrderStatus.Filled) {
+          log.info("Order {} ({}) filled at {}", orderId, describe(orderEntity), avgFillPrice);
+          eventPublisher.publishEvent(new OrderFilledEvent(orderId));
+        }
         cryptoTradeExecutor.onOrderFilled(orderEntity);
       } else {
         String errorMessage = String.format("Order not found with id=%d", orderId);
@@ -468,6 +552,31 @@ public class OrderService {
     }
   }
 
+  /**
+   * "ENTRY BUY 115 SNDK MKT", "EXIT SELL 115 SNDK LMT 86.44", "STOP of 1011363561 SELL 115 SNDK STP 77.37" or
+   * "TAKE_PROFIT of ... LMT 95.27": what an order is, for logs.
+   */
+  public static String describe(OrderEntity order) {
+    String role = order.getParentOrderId() != null
+        ? (order.getOrderType() == OrderType.LMT ? "TAKE_PROFIT" : "STOP") + " of " + order.getParentOrderId()
+        : order.getStopMode() != null ? "ENTRY" : "EXIT";
+    BigDecimal price = order.getParentOrderId() != null
+        ? (order.getOrderType() == OrderType.LMT ? order.getTakeProfitPrice() : order.getStopLossPrice())
+        : order.getLimitPrice();
+    return String.format("%s %s %s %s %s%s%s", role, order.getAction(),
+        order.getQuantity() == null ? "?" : String.valueOf(order.getQuantity().longValue()), order.getSymbol(),
+        order.getOrderType(), price == null ? "" : " " + price.stripTrailingZeros().toPlainString(),
+        strategyName(order).map(name -> " (" + name + ")").orElse(""));
+  }
+
+  /** The order's strategy name when it is loaded: IB callbacks run outside a session, where the lazy one isn't. */
+  static Optional<String> strategyName(OrderEntity order) {
+    StrategyEntity strategy = order.getStrategy();
+    return strategy != null && org.hibernate.Hibernate.isInitialized(strategy)
+        ? Optional.ofNullable(strategy.getName())
+        : Optional.empty();
+  }
+
   /** "🛑 Stop filled ..." or "🎯 Take profit filled ..." for a protective child that filled. */
   static String protectiveFillMessage(OrderEntity order, double avgFillPrice) {
     boolean takeProfit = order.getOrderType() == OrderType.LMT;
@@ -476,7 +585,7 @@ public class OrderService {
     String detail = order.getTrailingPercent() != null
         ? " (trail " + order.getTrailingPercent().stripTrailingZeros().toPlainString() + "%)"
         : order.getTriggerPrice() != null ? " (trails after " + order.getTriggerPrice().stripTrailingZeros().toPlainString() + ")" : "";
-    String strategy = order.getStrategy() != null ? " · " + order.getStrategy().getName() : "";
+    String strategy = strategyName(order).map(name -> " · " + name).orElse("");
     return String.format("%s filled: %s %s %s at %.4f%s%s, order %d", kind, order.getAction(),
         order.getQuantity() == null ? "?" : String.valueOf(order.getQuantity().longValue()), order.getSymbol(),
         avgFillPrice, detail, strategy, order.getBrokerOrderId());
@@ -530,8 +639,8 @@ public class OrderService {
 
   private void cancelIfIsActive(OrderEntity order) {
     if (order.getStatus().isActive() || order.getStatus() == OrderStatus.ApiPending) {
-      log.info("Cancelling order with id={}, status={}", order.getBrokerOrderId(),
-          order.getStatus());
+      log.info("Cancelling order with id={}, status={} ({})", order.getBrokerOrderId(),
+          order.getStatus(), describe(order));
       ibClient.cancelOrder(order.getBrokerOrderId(), new OrderCancel());
     } else {
       log.info("Unable to cancel order with id={}, status={}", order.getBrokerOrderId(),
