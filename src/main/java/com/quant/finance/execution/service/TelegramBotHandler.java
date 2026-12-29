@@ -32,6 +32,8 @@ public class TelegramBotHandler
   private final EngineControlMenu engineControlMenu;
   private final TelegramMenu telegramMenu;
   private final LiveStreamsMenu liveStreamsMenu;
+  private final TelegramTradeFlow telegramTradeFlow;
+  private final NotificationService notificationService;
 
   @PostConstruct
   public void init() {
@@ -96,16 +98,35 @@ public class TelegramBotHandler
         telegramMenu.show(chatId);
         return;
       }
+      if (isCommand(text, "/help") || isCommand(text, "/trade")) {
+        log.info("AUDIT user={} {}", user, text.trim());
+        telegramMenu.show(chatId, helpText());
+        return;
+      }
+      if (telegramTradeFlow.handleTyped(chatId, text, user)) {
+        return;
+      }
       TradeCommandDto cmd = commandParser.parse(text, chatId);
       cmd.setRequestedBy(user);
 
       if (cmd.getCommand() != BotCommand.UNKNOWN) {
         CommandResult result = commandDispatcher.dispatch(cmd);
         log.info("AUDIT user={} command={} -> {}: {}", user, cmd.getCommand(), result.status(), result.message());
+        notificationService.notify(result.message()); // a typed command gets its answer, like a button's popup
       } else {
-        log.error(cmd.toString());
+        log.warn("AUDIT user={} unknown command '{}'", user, text);
+        telegramMenu.show(chatId, "🤔 I don't know <code>" + TelegramMenu.esc(text.trim().split("\\s+")[0])
+            + "</code>.\n\n" + helpText());
       }
     }
+  }
+
+  /** What the bot understands, for /help and unknown commands. */
+  static String helpText() {
+    return "<b>Commands</b>\n"
+        + "/menu all actions as buttons (💹 Trade opens and closes positions)\n"
+        + "/positions · /pnl · /openorders · /streams · /control\n\n"
+        + TelegramTradeFlow.USAGE;
   }
 
   /** {@code command} or {@code command@ThisBot}. */
@@ -119,7 +140,8 @@ public class TelegramBotHandler
     String data = callback.getData();
     boolean engineMenu = EngineControlMenu.isMenuCallback(data);
     boolean streamsMenu = LiveStreamsMenu.isMenuCallback(data);
-    if (!engineMenu && !streamsMenu && !TelegramMenu.isMenuCallback(data) || callback.getMessage() == null) {
+    boolean trade = TelegramTradeFlow.isCallback(data);
+    if (!engineMenu && !streamsMenu && !trade && !TelegramMenu.isMenuCallback(data) || callback.getMessage() == null) {
       return;
     }
     Long chatId = callback.getMessage().getChatId();
@@ -131,7 +153,9 @@ public class TelegramBotHandler
     }
     try (MDC.MDCCloseable ignored = MDC.putCloseable(UserLoggingFilter.MDC_KEY, user)) {
       log.info("AUDIT user={} pressed {}", user, callback.getData());
-      if (engineMenu) {
+      if (trade) {
+        telegramTradeFlow.onCallback(callback, user);
+      } else if (engineMenu) {
         engineControlMenu.onCallback(callback, user);
       } else if (streamsMenu) {
         liveStreamsMenu.onCallback(callback, user);

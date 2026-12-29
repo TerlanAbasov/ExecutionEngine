@@ -11,7 +11,13 @@ import com.quant.finance.execution.client.IBClient;
 import com.quant.finance.execution.entity.OrderEntity;
 import com.quant.finance.execution.model.Position;
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -31,7 +37,13 @@ import org.springframework.stereotype.Service;
  *   adjustment) goes out at the same price. If that one is rejected too, the position is closed at market.</li>
  *   <li>A limit exit is sent with the protective orders still working (see StockTradeExecutor); when it fills, they
  *   are cancelled. When a protective order fills first, the working exits are cancelled.</li>
+ *   <li>{@link #checkStopCoverage}, at startup and every minute: an open stock position without working stops for
+ *   its whole quantity gets a backup stop at the stop price planned for the entry that opened it; one without a
+ *   planned stop (a manual order sent without one) is reported on Telegram instead. This also covers what happened
+ *   while the engine was not running.</li>
  * </ul>
+ *
+ * <p>The rejection handling, the fill handling and the check share one lock, so they never both send a backup.
  */
 @Slf4j
 @Service
@@ -49,6 +61,13 @@ public class ProtectionGuard {
   @Lazy
   @Autowired
   private IBClient ibClient;
+
+  private static final Duration UNPROTECTED_ALERT_EVERY = Duration.ofMinutes(30);
+  private static final Set<OrderType> STOP_TYPES =
+      EnumSet.of(OrderType.STP, OrderType.TRAIL, OrderType.STP_LMT, OrderType.TRAIL_LIMIT);
+
+  /** When each symbol was last reported as unprotected without a planned stop to place. */
+  private final Map<String, Instant> lastUnprotectedAlert = new ConcurrentHashMap<>();
 
   /** Entries whose stop IB rejected before they filled, to the rejected stop's id. */
   private final Map<Integer, Integer> awaitingFill = new ConcurrentHashMap<>();
@@ -77,7 +96,7 @@ public class ProtectionGuard {
   }
 
   /** IB rejected a protective child (a take profit or a stop) of an entry. */
-  public void onProtectiveRejected(OrderEntity child, String reason) {
+  public synchronized void onProtectiveRejected(OrderEntity child, String reason) {
     log.warn("Protection guard: protective {} {} order {} of entry {} for {} rejected: {}", child.getAction(),
         child.getOrderType(), child.getBrokerOrderId(), child.getParentOrderId(), child.getSymbol(), reason);
     if (fallbackStops.remove(child.getBrokerOrderId())) {
@@ -112,7 +131,7 @@ public class ProtectionGuard {
 
   /** An order filled for the first time. */
   @EventListener
-  public void onOrderFilled(OrderFilledEvent event) {
+  public synchronized void onOrderFilled(OrderFilledEvent event) {
     OrderEntity order = orderService.findByBrokerOrderId(event.brokerOrderId()).orElse(null);
     if (order == null) {
       return;
@@ -142,19 +161,23 @@ public class ProtectionGuard {
   }
 
   private void placeBackupStop(OrderEntity entry, OrderEntity rejected) {
-    BigDecimal stopPrice = rejected.getStopLossPrice();
-    if (stopPrice == null || entry.getQuantity() == null) {
+    if (rejected.getStopLossPrice() == null || entry.getQuantity() == null) {
       closePosition(entry.getSymbol(), "its stop " + rejected.getBrokerOrderId() + " was rejected and has no price",
           1);
       return;
     }
+    placeBackupStop(entry, rejected.getStopLossPrice(), rejected.getAction(), entry.getQuantity(),
+        "IB rejected stop " + rejected.getBrokerOrderId());
+  }
+
+  private void placeBackupStop(OrderEntity entry, BigDecimal stopPrice, Action action, double quantity, String why) {
     if (ibClient == null || !ibClient.isConnected()) {
-      notificationService.notify("🚨 " + entry.getSymbol() + " HAS NO STOP: stop " + rejected.getBrokerOrderId()
-          + " was rejected and IB is not connected to place a backup. Close it by hand.");
+      notificationService.notify("🚨 " + entry.getSymbol() + " HAS NO STOP (" + why
+          + ") and IB is not connected to place a backup. Close it by hand.");
       log.error("Protection guard: cannot place a backup stop for {}: IB not connected", entry.getSymbol());
       return;
     }
-    OrderEntity backup = orderService.buildAndSaveBackupStop(entry, stopPrice, rejected.getAction());
+    OrderEntity backup = orderService.buildAndSaveBackupStop(entry, stopPrice, action, quantity);
     fallbackStops.add(backup.getBrokerOrderId());
 
     Order order = new Order();
@@ -168,11 +191,87 @@ public class ProtectionGuard {
     order.transmit(true);
     ibClient.placeOrder(contract(entry.getSymbol(), entry.getContractId()), order);
 
-    String message = String.format("⚠️ %s: IB rejected stop %d; sent backup stop %d: %s %s STP %s GTC (entry %d)",
-        entry.getSymbol(), rejected.getBrokerOrderId(), backup.getBrokerOrderId(), backup.getAction(),
+    String message = String.format("⚠️ %s: %s; sent backup stop %d: %s %s STP %s GTC (entry %d)",
+        entry.getSymbol(), why, backup.getBrokerOrderId(), backup.getAction(),
         Decimal.get(backup.getQuantity()), stopPrice.stripTrailingZeros().toPlainString(), entry.getBrokerOrderId());
     log.warn("Protection guard: {}", message);
     notificationService.notify(message);
+  }
+
+  /**
+   * Every open stock position must have working stops (STP, TRAIL, STP_LMT, TRAIL_LIMIT on the closing side) for its
+   * whole quantity. One that doesn't gets a backup stop at the stop price of the latest filled entry on its side;
+   * without one, it is reported (at most every 30 minutes per symbol). A symbol with a working market exit is left
+   * alone: it is being closed, and a stop placed now could fill after it and open the opposite position.
+   */
+  public synchronized void checkStopCoverage() {
+    if (ibClient == null || !ibClient.isConnected()) {
+      log.debug("Stop check skipped: IB not connected");
+      return;
+    }
+    int checked = 0;
+    for (Position position : positionService.getAll()) {
+      if (position.getQuantity() == null || position.getQuantity() == 0
+          || !"STK".equals(position.getSecurityType())) {
+        continue;
+      }
+      checked++;
+      try {
+        checkPosition(position);
+      } catch (RuntimeException e) {
+        log.error("Stop check of {} failed", position.getSymbol(), e);
+      }
+    }
+    log.debug("Stop check: {} stock position(s) checked", checked);
+  }
+
+  private void checkPosition(Position position) {
+    String symbol = position.getSymbol();
+    double held = position.getQuantity();
+    Action closing = held > 0 ? Action.SELL : Action.BUY;
+    List<OrderEntity> working = orderService.findCancellableOrdersBySymbol(symbol).stream()
+        .filter(o -> o.getAction() == closing)
+        .toList();
+    if (working.stream().anyMatch(o -> o.getParentOrderId() == null && o.getStopMode() == null
+        && o.getOrderType() == OrderType.MKT)) {
+      log.info("Stop check: {} {} has a working market exit; not adding a stop", symbol, held);
+      return;
+    }
+    double covered = working.stream()
+        .filter(o -> STOP_TYPES.contains(o.getOrderType()) && o.getQuantity() != null)
+        .mapToDouble(OrderEntity::getQuantity)
+        .sum();
+    if (covered >= Math.abs(held)) {
+      lastUnprotectedAlert.remove(symbol);
+      return;
+    }
+    double missing = Math.abs(held) - covered;
+    // The latest filled order that opened (or added to) the position; its planned stop, if it had one. An older
+    // entry's stop is not used: its price may belong to a position that was since closed.
+    Optional<OrderEntity> entry = orderService.findBySymbol(symbol).stream()
+        .filter(o -> o.getParentOrderId() == null && o.getStatus() == OrderStatus.Filled
+            && o.getAction() == (held > 0 ? Action.BUY : Action.SELL))
+        .max(Comparator.comparing(OrderEntity::getBrokerOrderId))
+        .filter(o -> o.getStopMode() != null && o.getStopLossPrice() != null);
+    log.warn("Stop check: {} position {} has stops for only {} share(s); entry with a planned stop: {}", symbol, held,
+        covered, entry.map(OrderService::describe).orElse("none"));
+    if (entry.isPresent()) {
+      placeBackupStop(entry.get(), entry.get().getStopLossPrice(), closing, missing,
+          "position " + quantity(held) + " had stops for only " + quantity(covered));
+      return;
+    }
+    Instant now = Instant.now();
+    Instant last = lastUnprotectedAlert.get(symbol);
+    if (last == null || !now.isBefore(last.plus(UNPROTECTED_ALERT_EVERY))) {
+      lastUnprotectedAlert.put(symbol, now);
+      notificationService.notify("⚠️ " + symbol + " position " + quantity(held) + " has no stop"
+          + (covered > 0 ? " for " + quantity(missing) + " of its shares" : "")
+          + " and no planned stop price to place one. Add a stop or close it (Trade menu / EngineUI).");
+    }
+  }
+
+  private static String quantity(double quantity) {
+    return quantity == Math.rint(quantity) ? String.valueOf((long) quantity) : String.valueOf(quantity);
   }
 
   /** Closes the symbol's position at market; retried a few times while IB has not reported the position yet. */

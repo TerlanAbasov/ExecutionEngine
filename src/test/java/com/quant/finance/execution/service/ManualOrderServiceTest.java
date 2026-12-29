@@ -7,9 +7,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.ib.client.Contract;
+import com.ib.client.ContractDetails;
+import com.ib.client.Order;
 import com.ib.client.OrderType;
 import com.ib.client.Types.Action;
 import com.ib.client.Types.TimeInForce;
@@ -29,6 +33,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -40,6 +45,7 @@ class ManualOrderServiceTest {
   private KillSwitchGuard killSwitches;
   private ContractService contracts;
   private IBClient ib;
+  private OrderService orderService;
   private ManualOrderService service;
 
   @BeforeEach
@@ -50,8 +56,9 @@ class ManualOrderServiceTest {
     killSwitches = mock(KillSwitchGuard.class);
     contracts = mock(ContractService.class);
     ib = mock(IBClient.class);
+    orderService = mock(OrderService.class);
     service = new ManualOrderService(orders, strategies, positions, killSwitches, contracts,
-        mock(NotificationService.class), mock(ApplicationEventPublisher.class), mock(Tracer.class), ib);
+        mock(NotificationService.class), mock(ApplicationEventPublisher.class), mock(Tracer.class), ib, orderService);
     when(ib.isConnected()).thenReturn(true);
     when(killSwitches.blockingReason(any(), anyString())).thenReturn(Optional.empty());
     when(orders.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -145,6 +152,82 @@ class ManualOrderServiceTest {
     } finally {
       Locale.setDefault(original);
     }
+  }
+
+  @Test
+  void aStopLossMakesTheOrderABracketWithAStopAndATakeProfit() {
+    CompletableFuture<ContractDetails> lookup = new CompletableFuture<>();
+    when(contracts.requestContract(anyString(), anyString())).thenReturn(lookup);
+    java.util.concurrent.atomic.AtomicInteger ids = new java.util.concurrent.atomic.AtomicInteger(201);
+    when(orderService.buildAndSaveChildOrder(any(), any(), any())).thenAnswer(call -> {
+      OrderEntity parent = call.getArgument(0);
+      return OrderEntity.builder().brokerOrderId(ids.getAndIncrement()).symbol(parent.getSymbol())
+          .action(call.getArgument(2)).quantity(parent.getQuantity()).build();
+    });
+
+    OrderDto order = service.place(new ManualOrderRequest("aapl", Action.BUY, 10d, OrderType.LMT,
+        new BigDecimal("185.5"), null, TimeInForce.DAY, null, new BigDecimal("180"), new BigDecimal("200")), "alice");
+    Contract contract = new Contract();
+    contract.symbol("AAPL");
+    ContractDetails details = new ContractDetails();
+    details.contract(contract);
+    details.minTick(0.01);
+    lookup.complete(details);
+
+    ArgumentCaptor<Order> sent = ArgumentCaptor.forClass(Order.class);
+    verify(ib, times(3)).placeOrder(any(), sent.capture());
+    Order entry = sent.getAllValues().get(0);
+    Order takeProfit = sent.getAllValues().get(1);
+    Order stop = sent.getAllValues().get(2);
+    assertThat(entry.orderId()).isEqualTo(order.brokerOrderId());
+    assertThat(entry.transmit()).isFalse();
+    assertThat(takeProfit.getOrderType()).isEqualTo("LMT");
+    assertThat(takeProfit.lmtPrice()).isEqualTo(200.0);
+    assertThat(takeProfit.transmit()).isFalse();
+    assertThat(stop.getOrderType()).isEqualTo("STP");
+    assertThat(stop.auxPrice()).isEqualTo(180.0);
+    assertThat(stop.getAction()).isEqualTo("SELL");
+    assertThat(stop.parentId()).isEqualTo(order.brokerOrderId());
+    assertThat(stop.getTif()).isEqualTo("GTC");
+    assertThat(stop.transmit()).isTrue();
+  }
+
+  @Test
+  void anOrderWithoutAStopLossIsSentAlone() {
+    CompletableFuture<ContractDetails> lookup = new CompletableFuture<>();
+    when(contracts.requestContract(anyString(), anyString())).thenReturn(lookup);
+    service.place(request(Action.BUY, 10d, OrderType.MKT, null, null, null), "alice");
+    ContractDetails details = new ContractDetails();
+    details.contract(new Contract());
+    lookup.complete(details);
+
+    ArgumentCaptor<Order> sent = ArgumentCaptor.forClass(Order.class);
+    verify(ib).placeOrder(any(), sent.capture());
+    assertThat(sent.getValue().transmit()).isTrue();
+    verify(orderService, never()).buildAndSaveChildOrder(any(), any(), any());
+  }
+
+  @Test
+  void aStopLossAboveTheLimitOfABuyIsABadRequest() {
+    assertThatThrownBy(() -> service.place(new ManualOrderRequest("AAPL", Action.BUY, 10d, OrderType.LMT,
+        new BigDecimal("185"), null, TimeInForce.DAY, null, new BigDecimal("190"), null), "alice"))
+        .isInstanceOf(ResponseStatusException.class).hasMessageContaining("must be below");
+  }
+
+  @Test
+  void aTakeProfitWithoutAStopLossIsABadRequest() {
+    assertThatThrownBy(() -> service.place(new ManualOrderRequest("AAPL", Action.BUY, 10d, OrderType.MKT,
+        null, null, TimeInForce.DAY, null, null, new BigDecimal("200")), "alice"))
+        .isInstanceOf(ResponseStatusException.class).hasMessageContaining("needs a stop-loss");
+  }
+
+  @Test
+  void aStopLossOnAnOrderThatReducesThePositionIsABadRequest() {
+    when(positions.getPositionBySymbol("AAPL")).thenReturn(Position.builder().symbol("AAPL").quantity(50d).build());
+
+    assertThatThrownBy(() -> service.place(new ManualOrderRequest("AAPL", Action.SELL, 10d, OrderType.MKT,
+        null, null, TimeInForce.DAY, null, new BigDecimal("150"), null), "alice"))
+        .isInstanceOf(ResponseStatusException.class).hasMessageContaining("reduces");
   }
 
   private static ManualOrderRequest request(Action side, Double quantity, OrderType type, String limit, String stop,

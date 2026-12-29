@@ -62,6 +62,11 @@ public class TradeService {
   }
 
   /** Closes every open stock position at market; returns one line per symbol. */
+  /** Closes one symbol's whole position at market (its working orders cancelled first); returns what was sent. */
+  public String closePosition(String symbol, String requestedBy) {
+    return positionCloseService.close(symbol, requestedBy);
+  }
+
   public List<String> closeAllPositions(TradeCommandDto commandDto) {
     return positionCloseService.closeAll(commandDto.getRequestedBy());
   }

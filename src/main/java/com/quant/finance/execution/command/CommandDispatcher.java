@@ -7,6 +7,7 @@ import com.quant.finance.execution.dto.TradeCommandDto;
 import com.quant.finance.execution.service.EngineService;
 import com.quant.finance.execution.service.NotificationService;
 import com.quant.finance.execution.service.OrderService;
+import com.quant.finance.execution.service.PositionCloseService;
 import com.quant.finance.execution.service.PositionService;
 import com.quant.finance.execution.service.TradeService;
 import io.micrometer.tracing.Span;
@@ -61,6 +62,19 @@ public class CommandDispatcher {
         }
         case BUY -> trade(tradeService.buy(commandDto), "📊 Symbol will be bought", traceId);
         case SELL -> trade(tradeService.sell(commandDto), "📊 Symbol will be sold", traceId);
+        case CLOSE_POSITION -> {
+          String symbol = commandDto.getIdentifier() == null ? "" : commandDto.getIdentifier().trim().toUpperCase(
+              java.util.Locale.ROOT);
+          if (symbol.isEmpty()) {
+            yield CommandResult.rejected("❌ Which symbol? /close SYMBOL", traceId);
+          }
+          try {
+            yield CommandResult.accepted("🔻 " + tradeService.closePosition(symbol, commandDto.getRequestedBy()),
+                traceId);
+          } catch (PositionCloseService.CloseRefusedException e) {
+            yield CommandResult.rejected("❌ " + e.getMessage(), traceId);
+          }
+        }
         case CLOSE_ALL -> {
           List<String> results = tradeService.closeAllPositions(commandDto);
           yield CommandResult.accepted("📊 " + String.join("; ", results), traceId);

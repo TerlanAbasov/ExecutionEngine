@@ -49,10 +49,11 @@ class ProtectionGuardTest {
     when(ib.isConnected()).thenReturn(true);
     guard = new ProtectionGuard(orders, positions, closer, notifications, retries);
     ReflectionTestUtils.setField(guard, "ibClient", ib);
-    when(orders.buildAndSaveBackupStop(any(), any(), any())).thenAnswer(call -> {
+    when(orders.buildAndSaveBackupStop(any(), any(), any(), org.mockito.ArgumentMatchers.anyDouble()))
+        .thenAnswer(call -> {
       OrderEntity entry = call.getArgument(0);
       return OrderEntity.builder().brokerOrderId(500).symbol(entry.getSymbol()).action(call.getArgument(2))
-          .quantity(entry.getQuantity()).orderType(OrderType.STP).parentOrderId(entry.getBrokerOrderId())
+          .quantity(call.getArgument(3)).orderType(OrderType.STP).parentOrderId(entry.getBrokerOrderId())
           .stopLossPrice(call.getArgument(1)).build();
     });
   }
@@ -72,6 +73,98 @@ class ProtectionGuardTest {
         .status(OrderStatus.Inactive).build();
     when(orders.findByBrokerOrderId(id)).thenReturn(Optional.of(child));
     return child;
+  }
+
+  private static com.quant.finance.execution.model.Position position(double quantity) {
+    return com.quant.finance.execution.model.Position.builder().symbol("SNDK").securityType("STK")
+        .quantity(quantity).build();
+  }
+
+  private OrderEntity filledEntryWithStop(int id, String stop) {
+    return OrderEntity.builder().brokerOrderId(id).symbol("SNDK").action(Types.Action.BUY).orderType(OrderType.MKT)
+        .quantity(115d).status(OrderStatus.Filled).stopMode(StopMode.FIXED).stopLossPrice(new BigDecimal(stop))
+        .build();
+  }
+
+  private static OrderEntity working(int id, OrderType type, double quantity) {
+    return OrderEntity.builder().brokerOrderId(id).parentOrderId(100).symbol("SNDK").action(Types.Action.SELL)
+        .orderType(type).quantity(quantity).status(OrderStatus.Submitted).build();
+  }
+
+  @Test
+  void aPositionWithoutAWorkingStopGetsABackupAtItsEntrysPlannedStop() {
+    when(positions.getAll()).thenReturn(java.util.List.of(position(115)));
+    when(orders.findCancellableOrdersBySymbol("SNDK")).thenReturn(java.util.List.of(working(101, OrderType.LMT, 115)));
+    when(orders.findBySymbol("SNDK")).thenReturn(java.util.List.of(filledEntryWithStop(90, "70"),
+        filledEntryWithStop(100, "77.37")));
+
+    guard.checkStopCoverage();
+
+    Order backup = sentOrder();
+    assertThat(backup.getOrderType()).isEqualTo("STP");
+    assertThat(backup.getAction()).isEqualTo("SELL");
+    assertThat(backup.auxPrice()).isEqualTo(77.37);
+    assertThat(backup.totalQuantity().longValue()).isEqualTo(115);
+    verify(notifications).notify(contains("had stops for only 0"));
+  }
+
+  @Test
+  void aPositionWithAWorkingStopForAllItsSharesIsLeftAlone() {
+    when(positions.getAll()).thenReturn(java.util.List.of(position(115)));
+    when(orders.findCancellableOrdersBySymbol("SNDK")).thenReturn(java.util.List.of(working(102, OrderType.STP, 115)));
+
+    guard.checkStopCoverage();
+
+    verify(ib, never()).placeOrder(any(), any());
+    verify(notifications, never()).notify(anyString());
+  }
+
+  @Test
+  void onlyTheUncoveredSharesGetABackupStop() {
+    when(positions.getAll()).thenReturn(java.util.List.of(position(115)));
+    when(orders.findCancellableOrdersBySymbol("SNDK")).thenReturn(java.util.List.of(working(102, OrderType.TRAIL, 100)));
+    when(orders.findBySymbol("SNDK")).thenReturn(java.util.List.of(filledEntryWithStop(100, "77.37")));
+
+    guard.checkStopCoverage();
+
+    assertThat(sentOrder().totalQuantity().longValue()).isEqualTo(15);
+  }
+
+  @Test
+  void aPositionBeingClosedAtMarketGetsNoStop() {
+    when(positions.getAll()).thenReturn(java.util.List.of(position(115)));
+    OrderEntity exit = OrderEntity.builder().brokerOrderId(300).symbol("SNDK").action(Types.Action.SELL)
+        .orderType(OrderType.MKT).quantity(115d).status(OrderStatus.Submitted).build();
+    when(orders.findCancellableOrdersBySymbol("SNDK")).thenReturn(java.util.List.of(exit));
+
+    guard.checkStopCoverage();
+
+    verify(ib, never()).placeOrder(any(), any());
+  }
+
+  @Test
+  void aPositionWhoseLatestEntryHadNoStopIsReportedOnceNotGuessed() {
+    when(positions.getAll()).thenReturn(java.util.List.of(position(115)));
+    when(orders.findCancellableOrdersBySymbol("SNDK")).thenReturn(java.util.List.of());
+    OrderEntity manual = OrderEntity.builder().brokerOrderId(200).symbol("SNDK").action(Types.Action.BUY)
+        .orderType(OrderType.MKT).quantity(115d).status(OrderStatus.Filled).build();
+    when(orders.findBySymbol("SNDK")).thenReturn(java.util.List.of(filledEntryWithStop(100, "77.37"), manual));
+
+    guard.checkStopCoverage();
+    guard.checkStopCoverage();
+
+    verify(ib, never()).placeOrder(any(), any());
+    verify(notifications, org.mockito.Mockito.times(1)).notify(contains("SNDK position 115 has no stop"));
+  }
+
+  @Test
+  void theCheckWaitsForIb() {
+    when(ib.isConnected()).thenReturn(false);
+    when(positions.getAll()).thenReturn(java.util.List.of(position(115)));
+
+    guard.checkStopCoverage();
+
+    verify(orders, never()).findCancellableOrdersBySymbol(anyString());
   }
 
   private Order sentOrder() {

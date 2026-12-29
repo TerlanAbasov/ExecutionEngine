@@ -30,13 +30,13 @@ import org.telegram.telegrambots.meta.generics.TelegramClient;
 /**
  * /menu: every command as buttons, in one message that changes in place. Read-only commands run at once (their answer
  * arrives as the usual notification, and a short popup confirms the tap); commands that change something ask ✅ / ❌
- * first; "Cancel an order" lists the open orders to pick from, "PnL for one position" the open positions. The ⚙️
- * Engine screen is {@link EngineControlMenu}.
- * Trades (/buy, /sell) stay typed.
+ * first; "Cancel an order" lists the open orders to pick from, "PnL for one position" and "Close a position" the open
+ * positions. 💹 Trade's Buy and Sell show how to type a trade ({@link TelegramTradeFlow}): a symbol, quantity and
+ * prices need typing. The ⚙️ Engine screen is {@link EngineControlMenu}.
  *
  * <p>Callback data, all under {@value #PREFIX}: {@code home}, {@code cat:CATEGORY}, {@code run:COMMAND},
- * {@code ask:COMMAND[:ID]}, {@code ok:COMMAND:ID:EPOCH}, {@code pick:COMMAND} and {@code runid:COMMAND:ID}. A ✅ answers only for
- * {@link #CONFIRM_TTL} after its question was shown.
+ * {@code ask:COMMAND[:ID]}, {@code ok:COMMAND:ID:EPOCH}, {@code pick:COMMAND}, {@code runid:COMMAND:ID} and
+ * {@code help:COMMAND}. A ✅ answers only for {@link #CONFIRM_TTL} after its question was shown.
  */
 @Slf4j
 @Component
@@ -50,6 +50,7 @@ public class TelegramMenu {
   static final String OK = PREFIX + "ok:";
   static final String PICK = PREFIX + "pick:";
   static final String RUN_ID = PREFIX + "runid:";
+  static final String HELP = PREFIX + "help:";
   static final Duration CONFIRM_TTL = Duration.ofMinutes(2);
   static final int MAX_PICK = 20;
   private static final String NONE = "-";
@@ -63,6 +64,10 @@ public class TelegramMenu {
     PNL_SINGLE("📍 PnL for one position", BotCommand.PNL_SINGLE, Mode.PICK_RUN, null),
     CLOSE_ALL("⚠️ Close all positions", BotCommand.CLOSE_ALL, Mode.ASK,
         "Sends a closing order for every open position."),
+    BUY("🟢 Buy", BotCommand.BUY, Mode.HELP, null),
+    SELL("🔴 Sell / short", BotCommand.SELL, Mode.HELP, null),
+    CLOSE_POSITION("🔻 Close a position", BotCommand.CLOSE_POSITION, Mode.PICK,
+        "Cancels its working orders, then closes the whole position at market."),
     OPEN_ORDERS("📋 Open orders", BotCommand.OPEN_ORDERS, Mode.RUN, null),
     CANCEL_ORDER("✖️ Cancel an order", BotCommand.CANCEL_ORDER, Mode.PICK,
         "Cancels this order at the broker."),
@@ -90,8 +95,11 @@ public class TelegramMenu {
     }
   }
 
-  /** RUN: at once. ASK: after ✅. PICK: pick an item, then ✅. PICK_RUN: pick an item, then at once (read-only). */
-  enum Mode { RUN, ASK, PICK, PICK_RUN;
+  /**
+   * RUN: at once. ASK: after ✅. PICK: pick an item, then ✅. PICK_RUN: pick an item, then at once (read-only). HELP:
+   * shows how to type it.
+   */
+  enum Mode { RUN, ASK, PICK, PICK_RUN, HELP;
 
     boolean asks() {
       return this == ASK || this == PICK;
@@ -105,7 +113,10 @@ public class TelegramMenu {
         List.of(Item.OPEN_ORDERS, Item.CANCEL_ORDER, Item.CANCEL_OPEN_ORDERS)),
     ACCOUNT("👤 Account", "Account summary and account updates from the broker.",
         List.of(Item.START_ACCOUNT_SUMMARY, Item.STOP_ACCOUNT_SUMMARY, Item.START_ACCOUNT_UPDATES,
-            Item.STOP_ACCOUNT_UPDATES));
+            Item.STOP_ACCOUNT_UPDATES)),
+    TRADE("💹 Trade", "Open and close positions by hand. Buy and Sell are typed (they need a symbol, quantity and "
+        + "prices); every trade asks you to confirm.",
+        List.of(Item.BUY, Item.SELL, Item.CLOSE_POSITION, Item.CLOSE_ALL));
 
     final String label;
     final String about;
@@ -199,8 +210,13 @@ public class TelegramMenu {
           pickOrder(screen);
         } else if (i == Item.PNL_SINGLE) {
           pickPosition(screen);
+        } else if (i == Item.CLOSE_POSITION) {
+          pickPositionToClose(screen);
         }
       });
+    } else if (data.startsWith(HELP)) {
+      Item.of(data.substring(HELP.length())).filter(i -> i.mode == Mode.HELP)
+          .ifPresent(i -> screen.show(tradeHelp(i), rows(List.of(back(Category.TRADE), button("🏠 Main menu", HOME)))));
     } else if (data.startsWith(RUN_ID)) {
       popup = runPicked(data.substring(RUN_ID.length()), screen.chatId, user);
     }
@@ -216,7 +232,8 @@ public class TelegramMenu {
     }
     String id = parts.length > 1 ? parts[1] : NONE;
     Item it = item.get();
-    String subject = it == Item.CANCEL_ORDER ? describeOrder(id) : null;
+    String subject = it == Item.CANCEL_ORDER ? describeOrder(id)
+        : it == Item.CLOSE_POSITION ? describePosition(id) : null;
     String text = "❓ <b>" + esc(plain(it.label)) + (subject == null ? "" : ": " + esc(subject)) + "?</b>\n"
         + esc(it.warning);
     String back = it.mode == Mode.PICK ? PICK + it.name() : CAT + Category.containing(it).name();
@@ -292,6 +309,40 @@ public class TelegramMenu {
     screen.show(text, markup(rows));
   }
 
+  private void pickPositionToClose(Screen screen) {
+    List<Position> positions = openPositions();
+    List<List<InlineKeyboardButton>> rows = new ArrayList<>();
+    positions.stream().limit(MAX_PICK).forEach(p ->
+        rows.add(List.of(button(describe(p), ASK + Item.CLOSE_POSITION.name() + ":" + p.getSymbol()))));
+    rows.add(List.of(back(Category.TRADE)));
+    String text = positions.isEmpty()
+        ? "🔻 No open positions to close."
+        : "🔻 <b>Close which position?</b>\nAt market, after cancelling its working orders." + (positions.size() > MAX_PICK
+            ? "\nShowing " + MAX_PICK + " of " + positions.size() + "." : "");
+    screen.show(text, markup(rows));
+  }
+
+  private String describePosition(String symbol) {
+    return openPositions().stream()
+        .filter(p -> String.valueOf(p.getSymbol()).equals(symbol))
+        .findFirst()
+        .map(TelegramMenu::describe)
+        .orElse(symbol + " (no longer open)");
+  }
+
+  static String tradeHelp(Item item) {
+    String verb = item == Item.BUY ? "/buy" : "/sell";
+    return (item == Item.BUY ? "🟢 <b>Buy</b>" : "🔴 <b>Sell / short</b>") + ": type it, then confirm with ✅.\n"
+        + "<code>" + verb + " AAPL 10</code> at market\n"
+        + "<code>" + verb + " AAPL 10 lmt 185.5</code> limit, today\n"
+        + "<code>" + verb + " AAPL 10 lmt 185.5 gtc</code> limit, until cancelled\n"
+        + "<code>" + verb + " AAPL 10 sl " + (item == Item.BUY ? "180 tp 200" : "200 tp 180")
+        + "</code> with stop-loss and take profit\n\n"
+        + "With a stop-loss the order goes out as a bracket and the position is protected like a strategy's; "
+        + "without one, the stop check reminds you to add it. Close it with 🔻 Close a position or "
+        + "<code>/close AAPL</code>.";
+  }
+
   /** Positions with a quantity and a contract id, by symbol. */
   private List<Position> openPositions() {
     return positionService.getAll().stream()
@@ -336,17 +387,18 @@ public class TelegramMenu {
   }
 
   static String startText() {
-    return "👋 This is <b>ExecutionEngine</b>'s bot: positions, PnL, orders, account and the engine itself.\n\n"
-        + "Tap a section below. Commands that change something ask you to confirm first; trades stay typed: /buy and"
-        + " /sell. Send /menu to open this again.";
+    return "👋 This is <b>ExecutionEngine</b>'s bot: trades, positions, PnL, orders, account and the engine itself.\n\n"
+        + "Tap a section below. Anything that changes something asks you to confirm first. 💹 Trade opens and closes "
+        + "positions; /help lists the typed commands. Send /menu to open this again.";
   }
 
   static String homeText() {
-    return "🧭 <b>ExecutionEngine</b>\nPick a section. Trades stay typed: /buy and /sell.";
+    return "🧭 <b>ExecutionEngine</b>\nPick a section. /help lists the typed commands.";
   }
 
   static InlineKeyboardMarkup homeButtons() {
     return markup(List.of(
+        List.of(button(Category.TRADE.label, CAT + Category.TRADE.name())),
         List.of(button(Category.PORTFOLIO.label, CAT + Category.PORTFOLIO.name()),
             button(Category.ORDERS.label, CAT + Category.ORDERS.name())),
         List.of(button(Category.ACCOUNT.label, CAT + Category.ACCOUNT.name()),
@@ -364,6 +416,7 @@ public class TelegramMenu {
           case RUN -> RUN + i.name();
           case ASK -> ASK + i.name();
           case PICK, PICK_RUN -> PICK + i.name();
+          case HELP -> HELP + i.name();
         }))
         .toList();
     List<List<InlineKeyboardButton>> rows = new ArrayList<>();
