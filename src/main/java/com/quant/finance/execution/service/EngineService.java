@@ -104,10 +104,9 @@ public class EngineService {
 
   private void notifyDeployFailed(String unit, String what, String logTail) {
     log.error("❌ Deploy {} {}\n{}", unit, what, logTail);
-    // legacy Markdown: nothing inside ``` is parsed, but a backtick in the log would end the block
-    String logBlock = logTail.isBlank() ? "" : "\n```\n" + logTail.replace('`', '\'') + "\n```";
-    notificationService.notify("❌ *Deploy failed*: " + unit + " " + what + logBlock
-        + "\nFull log: journalctl -u " + unit);
+    String logBlock = logTail.isBlank() ? "" : "\n<pre>" + NotificationService.escapeHtml(logTail) + "</pre>";
+    notificationService.notifyHtml("❌ <b>Deploy failed</b>: " + NotificationService.escapeHtml(unit + " " + what)
+        + logBlock + "\nFull log: journalctl -u " + NotificationService.escapeHtml(unit));
   }
 
   /** The end of one run's log; a hint instead when the service user may not read the journal. */
