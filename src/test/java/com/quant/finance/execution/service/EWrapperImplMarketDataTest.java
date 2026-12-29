@@ -15,8 +15,9 @@ import org.junit.jupiter.api.Test;
 class EWrapperImplMarketDataTest {
 
   private final IbMarketDataService marketData = mock(IbMarketDataService.class);
+  private final OrderService orders = mock(OrderService.class);
   private final EWrapperImpl wrapper = new EWrapperImpl(mock(NotificationService.class), new ApplicationProperties(),
-      mock(PositionService.class), mock(PnlService.class), mock(ContractService.class), mock(OrderService.class),
+      mock(PositionService.class), mock(PnlService.class), mock(ContractService.class), orders,
       mock(ExecutionService.class), mock(IBErrorHandler.class), mock(AccountService.class), marketData);
 
   @Test
@@ -36,5 +37,17 @@ class EWrapperImplMarketDataTest {
     verify(marketData).onTickPrice(8, 4, 201.5);
     verify(marketData).onTickSnapshotEnd(8);
     verify(marketData).onConnectionLost("connection closed");
+  }
+
+  @Test
+  void anOpenOrderIsKnownByTheIdIbPassesNotTheOrdersOwn() {
+    com.ib.client.Order order = new com.ib.client.Order(); // this API version leaves orderId() at 0
+    order.trailStopPrice(98.5);
+    org.mockito.Mockito.when(orders.findTraceContext(org.mockito.ArgumentMatchers.anyInt()))
+        .thenReturn(OrderService.TraceContext.NONE);
+
+    wrapper.openOrder(1011363563, new com.ib.client.Contract(), order, mock(com.ib.client.OrderState.class));
+
+    verify(orders).recordReportedStop(1011363563, 98.5);
   }
 }

@@ -18,6 +18,7 @@ import com.ib.client.HistoricalTickBidAsk;
 import com.ib.client.HistoricalTickLast;
 import com.ib.client.NewsProvider;
 import com.ib.client.Order;
+import com.ib.client.Util;
 import com.ib.client.OrderState;
 import com.ib.client.PriceIncrement;
 import com.ib.client.SoftDollarTier;
@@ -96,15 +97,26 @@ public class EWrapperImpl implements EWrapper {
   }
 
   @Override
-  public void openOrder(int i, Contract contract, Order order, OrderState orderState) {
-    try (TraceScope trace = orderTrace(order.orderId())) {
-      log.info("OPEN ORDER. orderId={}, status={}", order.orderId(), orderState.status());
+  public void openOrder(int orderId, Contract contract, Order order, OrderState orderState) {
+    // this API version passes the id here and may leave order.orderId() at 0
+    int id = orderId != 0 ? orderId : order.orderId();
+    try (TraceScope trace = orderTrace(id)) {
+      log.info("OPEN ORDER. orderId={}, status={}, {} {} {} {} lmt={} aux={} trailPct={} trailStop={} tif={} "
+              + "parentId={} oca={}{}{}", id, orderState.status(), contract.symbol(), order.getAction(),
+          order.totalQuantity(), order.getOrderType(), Util.DoubleMaxString(order.lmtPrice()),
+          Util.DoubleMaxString(order.auxPrice()), Util.DoubleMaxString(order.trailingPercent()),
+          Util.DoubleMaxString(order.trailStopPrice()), order.getTif(), order.parentId(), order.ocaGroup(),
+          blankOr(" warning=", orderState.warningText()), blankOr(" rejectReason=", orderState.rejectReason()));
       // a trailing stop's current stop price; IB leaves Double.MAX_VALUE when there is none
       double trailStop = order.trailStopPrice();
       if (trailStop > 0 && trailStop != Double.MAX_VALUE) {
-        orderService.recordReportedStop(order.orderId(), trailStop);
+        orderService.recordReportedStop(id, trailStop);
       }
     }
+  }
+
+  private static String blankOr(String label, String text) {
+    return text == null || text.isBlank() ? "" : label + text;
   }
 
   @Override

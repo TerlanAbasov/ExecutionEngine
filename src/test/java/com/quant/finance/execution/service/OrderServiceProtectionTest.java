@@ -164,4 +164,59 @@ class OrderServiceProtectionTest {
     }
     verify(ib, never()).cancelOrder(anyInt(), any());
   }
+
+  @Test
+  void anExitCancelsOnlyTheProtectionOfEntriesSentBeforeIt() {
+    when(repository.findBySymbolAndStatusIn(eq("AAPL"), anyList())).thenReturn(List.of(
+        order(101, 99, OrderType.LMT, OrderStatus.PreSubmitted),
+        order(402, 400, OrderType.STP, OrderStatus.PreSubmitted))); // the stop of an entry sent after the exit
+
+    int cancelled = service.cancelProtectiveOrdersOlderThan("AAPL", 300);
+
+    assertThat(cancelled).isEqualTo(1);
+    verify(ib).cancelOrder(eq(101), any());
+    verify(ib, never()).cancelOrder(eq(402), any());
+  }
+
+  @Test
+  void aFilledProtectiveOrderCancelsOnlyTheExitsSentAfterItsEntry() {
+    OrderEntity laterExit = order(300, null, OrderType.LMT, OrderStatus.Submitted);
+    OrderEntity olderExit = order(50, null, OrderType.LMT, OrderStatus.Submitted);
+    OrderEntity newEntry = order(310, null, OrderType.MKT, OrderStatus.Submitted);
+    newEntry.setStopMode(StopMode.FIXED);
+    when(repository.findBySymbolAndStatusIn(eq("AAPL"), anyList()))
+        .thenReturn(List.of(laterExit, olderExit, newEntry, order(102, 100, OrderType.STP, OrderStatus.Filled)));
+
+    int cancelled = service.cancelWorkingExits("AAPL", 100);
+
+    assertThat(cancelled).isEqualTo(1);
+    verify(ib).cancelOrder(eq(300), any());
+    verify(ib, times(1)).cancelOrder(anyInt(), any());
+  }
+
+  @Test
+  void theFirstFilledStatusIsPublishedOnceAsAFill() {
+    ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
+    service = new OrderService(repository, notifications, mock(PositionService.class), mock(Tracer.class), events);
+    ReflectionTestUtils.setField(service, "ibClient", ib);
+    ReflectionTestUtils.setField(service, "cryptoTradeExecutor", mock(CryptoTradeExecutor.class));
+    OrderEntity exit = order(300, null, OrderType.LMT, OrderStatus.Submitted);
+    when(repository.findByBrokerOrderId(300)).thenReturn(Optional.of(exit));
+
+    service.orderStatus(300, "Filled", Decimal.get(10), Decimal.get(0), 86.44, 0, 0, 0, 0, "", 0);
+    service.orderStatus(300, "Filled", Decimal.get(10), Decimal.get(0), 86.44, 0, 0, 0, 0, "", 0);
+
+    verify(events, times(1)).publishEvent(new OrderFilledEvent(300));
+  }
+
+  @Test
+  void anOrderDescribesItsRoleForTheLogs() {
+    OrderEntity stop = order(102, 100, OrderType.STP, OrderStatus.Submitted);
+    stop.setStopLossPrice(new BigDecimal("77.37"));
+    OrderEntity exit = order(300, null, OrderType.LMT, OrderStatus.Submitted);
+    exit.setLimitPrice(new BigDecimal("86.44"));
+
+    assertThat(OrderService.describe(stop)).isEqualTo("STOP of 100 SELL 10 AAPL STP 77.37");
+    assertThat(OrderService.describe(exit)).isEqualTo("EXIT SELL 10 AAPL LMT 86.44");
+  }
 }

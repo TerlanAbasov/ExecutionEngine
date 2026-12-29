@@ -7,6 +7,7 @@ import com.ib.client.EClientSocket;
 import com.ib.client.EJavaSignal;
 import com.ib.client.EReader;
 import com.ib.client.Order;
+import com.ib.client.OrderType;
 import com.ib.client.OrderCancel;
 import com.ib.client.Util;
 import com.ib.controller.AccountSummaryTag;
@@ -131,11 +132,52 @@ public class IBClient {
           order.tif().name(), order.transmit());
 
       log.info(message);
+      log.info("Order {} sent as: {}", order.orderId(), orderFields(contract, order));
       notificationService.notify(message);
       eClientSocket.placeOrder(order.orderId(), contract, order);
     } catch (Exception e) {
       log.error(e.getMessage(), e);
       notificationService.notify(message + " --> " + e.getMessage());
+    }
+  }
+
+  /**
+   * Every field of an order that this engine may set, so an IB rejection ("Invalid value in field # ...") can be
+   * matched with what was sent. Unset prices (Double.MAX_VALUE) are left out.
+   */
+  static String orderFields(Contract contract, Order order) {
+    StringBuilder out = new StringBuilder();
+    out.append("conid=").append(contract.conid()).append(" symbol=").append(contract.symbol())
+        .append(" secType=").append(contract.getSecType()).append(" exchange=").append(contract.exchange())
+        .append(" currency=").append(contract.currency())
+        .append(" | action=").append(order.getAction()).append(" type=").append(order.getOrderType())
+        .append(" qty=").append(order.totalQuantity()).append(" tif=").append(order.getTif())
+        .append(" outsideRth=").append(order.outsideRth()).append(" parentId=").append(order.parentId())
+        .append(" transmit=").append(order.transmit())
+        .append(" ocaGroup=").append(order.ocaGroup()).append(" ocaType=").append(order.getOcaType())
+        .append(" account=").append(order.account());
+    appendPrice(out, "lmtPrice", order.lmtPrice());
+    appendPrice(out, "auxPrice", order.auxPrice());
+    appendPrice(out, "trailingPercent", order.trailingPercent());
+    appendPrice(out, "trailStopPrice", order.trailStopPrice());
+    appendPrice(out, "triggerPrice", order.triggerPrice());
+    if (order.adjustedOrderType() != null && order.adjustedOrderType() != OrderType.None) {
+      out.append(" adjustedOrderType=").append(order.adjustedOrderType());
+    }
+    appendPrice(out, "adjustedStopPrice", order.adjustedStopPrice());
+    appendPrice(out, "adjustedTrailingAmount", order.adjustedTrailingAmount());
+    if (order.adjustableTrailingUnit() != 0) {
+      out.append(" adjustableTrailingUnit=").append(order.adjustableTrailingUnit());
+    }
+    if (order.cashQty() != Double.MAX_VALUE) {
+      out.append(" cashQty=").append(order.cashQty());
+    }
+    return out.toString();
+  }
+
+  private static void appendPrice(StringBuilder out, String name, double value) {
+    if (value != Double.MAX_VALUE && !Double.isNaN(value)) {
+      out.append(' ').append(name).append('=').append(value);
     }
   }
 

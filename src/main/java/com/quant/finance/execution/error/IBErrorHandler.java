@@ -6,6 +6,7 @@ import com.quant.finance.execution.entity.OrderEntity;
 import com.quant.finance.execution.marketdata.IbMarketDataService;
 import com.quant.finance.execution.service.NotificationService;
 import com.quant.finance.execution.service.OrderService;
+import com.quant.finance.execution.service.ProtectionGuard;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -29,6 +30,7 @@ public class IBErrorHandler {
   private final NotificationService notificationService;
   private final ApplicationProperties properties;
   private final IbMarketDataService marketDataService;
+  private final ProtectionGuard protectionGuard;
 
   private final AtomicBoolean connectionHealthy = new AtomicBoolean(false);
   private final AtomicBoolean reconnectInProgress = new AtomicBoolean(false);
@@ -48,10 +50,14 @@ public class IBErrorHandler {
   private static final Set<Integer> RETRIABLE_CONNECTION_ERROR_CODES = Set.of(502, 1300);
   /** Connectivity lost (1100) or restored with market data lost (1101): IB's streams are gone. */
   private static final Set<Integer> MARKET_DATA_LOST_CODES = Set.of(502, 1100, 1101, 1300);
+  /** First reconnect attempt; each failed one doubles the wait up to reconnectTriggerDelay. */
+  static final long FIRST_RECONNECT_DELAY_MS = 5_000;
+  private static final long DEFAULT_MAX_RECONNECT_DELAY_MS = 600_000;
 
   public void handleError(int orderId, long reqId, int code, String message, String advancedMsg) {
 
-    String errorText = String.format("orderId=%d, code=%d, message=%s", orderId, code, message);
+    String errorText = String.format("orderId=%d, code=%d, message=%s", orderId, code, message)
+        + (advancedMsg == null || advancedMsg.isBlank() ? "" : ", advanced=" + advancedMsg);
 
     if (MARKET_DATA_LOST_CODES.contains(code)) {
       marketDataService.onConnectionLost("IB code " + code);
@@ -73,8 +79,8 @@ public class IBErrorHandler {
     }
 
     if (WARNING_CODES.contains(code) && code != ORDER_REJECTED) {
-      log.warn("IB WARNING: {}", errorText);
-      setErrorMessageToOrder(orderId, errorText);
+      Optional<OrderEntity> order = setErrorMessageToOrder(orderId, errorText);
+      log.warn("IB WARNING: {}{}", errorText, order.map(o -> " · " + OrderService.describe(o)).orElse(""));
       notifyThrottled(errorText);
       return;
     }
@@ -85,8 +91,8 @@ public class IBErrorHandler {
       return;
     }
 
-    log.error("IB ERROR: {}", errorText);
     Optional<OrderEntity> order = setErrorMessageToOrder(orderId, errorText);
+    log.error("IB ERROR: {}{}", errorText, order.map(o -> " · " + OrderService.describe(o)).orElse(""));
     if (order.map(o -> o.getParentOrderId() != null).orElse(false) && !CANCEL_TOO_LATE_CODES.contains(code)) {
       // never throttled: a position may be left without its stop or target
       OrderEntity protective = order.get();
@@ -94,6 +100,9 @@ public class IBErrorHandler {
           "⚠️ PROTECTIVE ORDER PROBLEM for %s: %s %s order %d (entry %d). Check the position has its stop. %s",
           protective.getSymbol(), protective.getAction(), protective.getOrderType(), protective.getBrokerOrderId(),
           protective.getParentOrderId(), errorText));
+      if (code == ORDER_REJECTED) {
+        protectionGuard.onProtectiveRejected(protective, errorText);
+      }
     } else {
       notifyThrottled(errorText);
     }
@@ -122,16 +131,38 @@ public class IBErrorHandler {
 
     new Thread(() -> {
       try {
-        log.info("Attempting IB reconnect...");
-        ibClient.disconnect();
-        Thread.sleep(properties.getParams().getReconnectTriggerDelay());
-        ibClient.connect();
+        long delay = Math.min(FIRST_RECONNECT_DELAY_MS, maxReconnectDelay());
+        for (int attempt = 1; ; attempt++) {
+          log.info("Attempting IB reconnect... (attempt {} in {} s)", attempt, delay / 1000);
+          ibClient.disconnect();
+          Thread.sleep(delay);
+          ibClient.connect();
+          if (ibClient.isConnected()) {
+            log.info("IB reconnect attempt {} connected", attempt);
+            return;
+          }
+          delay = nextReconnectDelay(delay, maxReconnectDelay());
+          log.warn("IB reconnect attempt {} failed; next one in {} s", attempt, delay / 1000);
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        log.warn("IB reconnect interrupted");
       } catch (Exception e) {
         log.error("Reconnect failed", e);
       } finally {
         reconnectInProgress.set(false);
       }
-    }).start();
+    }, "ib-reconnect").start();
+  }
+
+  private long maxReconnectDelay() {
+    Long configured = properties.getParams().getReconnectTriggerDelay();
+    return configured != null && configured > 0 ? configured : DEFAULT_MAX_RECONNECT_DELAY_MS;
+  }
+
+  /** Doubles the wait after a failed attempt, up to {@code max}. */
+  static long nextReconnectDelay(long delay, long max) {
+    return Math.min(delay * 2, max);
   }
 
   private void notifyThrottled(String message) {

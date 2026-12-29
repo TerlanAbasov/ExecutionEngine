@@ -90,8 +90,10 @@ public class StockTradeExecutor implements TradeExecutor {
   /**
    * Sends an order built from a signal.
    *
-   * <p>An exit first cancels the symbol's working protective orders (an earlier entry's stop and target), so they
-   * can't fill after the position is closed and open the opposite position, then goes out on its own.
+   * <p>A market exit first cancels the symbol's working protective orders (an earlier entry's stop and target), so
+   * they can't fill after the position is closed and open the opposite position, then goes out on its own. A limit
+   * exit may wait a long time for its price, so it goes out with them still working: ProtectionGuard cancels them
+   * when the exit fills, or the exit when one of them fills first.
    *
    * <p>An entry's protective orders are planned before anything is sent: if they can't be (bad settings, a stop on
    * the wrong side of the price), the entry is not sent at all, so no position is ever opened without its stop. The
@@ -102,10 +104,14 @@ public class StockTradeExecutor implements TradeExecutor {
              BigDecimal barHigh, BigDecimal barLow, BigDecimal barClose) {
     Contract contract = contractDetails.contract();
     if (!opensPosition(order)) {
-      int cancelled = orderService.cancelProtectiveOrders(order.getSymbol());
-      if (cancelled > 0) {
-        log.info("Exit for {}: cancelled {} protective order(s) of earlier entries before sending order {}",
+      if (order.getOrderType() == OrderType.MKT) {
+        int cancelled = orderService.cancelProtectiveOrders(order.getSymbol());
+        log.info("Exit for {}: cancelled {} protective order(s) of earlier entries before sending market order {}",
             order.getSymbol(), cancelled, order.getBrokerOrderId());
+      } else {
+        log.info("Exit for {}: {} order {} at {} goes out with the protective orders still working; they are "
+                + "cancelled when it fills", order.getSymbol(), order.getOrderType(), order.getBrokerOrderId(),
+            order.getLimitPrice());
       }
       ibClient.placeOrder(contract, createParentOrder(order, contractDetails));
       return;
@@ -120,6 +126,9 @@ public class StockTradeExecutor implements TradeExecutor {
       throw new IllegalStateException(String.format("Entry %s %s for %s not sent: %s", order.getAction(),
           order.getSymbol(), strategy.getName(), e.getMessage()), e);
     }
+    log.info("Entry {} {} {} {}: expected fill {}, protective orders planned: {}", order.getBrokerOrderId(),
+        order.getAction(), order.getQuantity(), order.getSymbol(), expectedEntry(order, barHigh, barLow, barClose),
+        protection);
     orderService.applyProtection(order, protection);
 
     Order parentOrder = createParentOrder(order, contractDetails);

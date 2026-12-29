@@ -243,6 +243,24 @@ class StockTradeExecutorTest {
   }
 
   @Test
+  void aLimitExitGoesOutWithTheProtectiveOrdersStillWorking() {
+    StrategyEntity strategy = strategy(StopMode.FIXED, null, null, TakeProfitMode.FIXED, null);
+    OrderEntity exit = OrderEntity.builder()
+        .brokerOrderId(300)
+        .symbol("AAPL")
+        .action(Types.Action.SELL)
+        .orderType(OrderType.LMT)
+        .limitPrice(new BigDecimal("86.44"))
+        .quantity(10d)
+        .build(); // no stop mode: an exit
+
+    place(exit, strategy);
+
+    verify(orderService, never()).cancelProtectiveOrders(anyString());
+    assertThat(sentOrders(1).get(0).orderId()).isEqualTo(300);
+  }
+
+  @Test
   void theExpectedEntryIsTheLimitPriceElseTheCloseElseTheBarsFarSide() {
     OrderEntity limit = OrderEntity.builder().action(Types.Action.BUY).limitPrice(new BigDecimal("100.5")).build();
     OrderEntity market = OrderEntity.builder().action(Types.Action.BUY).build();
