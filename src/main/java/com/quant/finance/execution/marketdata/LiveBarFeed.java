@@ -18,6 +18,7 @@ import java.time.ZonedDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -123,6 +124,7 @@ public class LiveBarFeed {
   private Instant leaseUntil;
   private Instant lastHeartbeat;
   private Instant lastStaleAlert;
+  private Instant lastSilentAlert;
 
   private final Counter updates;
   private final Counter closedBars;
@@ -333,6 +335,7 @@ public class LiveBarFeed {
   void tick() {
     Instant now = clock.instant();
     List<Key> stale = new ArrayList<>();
+    List<Key> silent;
     synchronized (lock) {
       for (Stream stream : streams.values()) {
         if (stream.isLive() && stream.forming != null && !now.isBefore(closesAt(stream.key, stream.forming))) {
@@ -351,6 +354,7 @@ public class LiveBarFeed {
         emit(STALE, new StreamEvent(stream.key.symbol(), stream.key.size().label, stream.error));
         stale.add(stream.key);
       }
+      silent = silentStreams(now);
     }
     if (!stale.isEmpty()) {
       log.warn("Live bar feed: restarting quiet stream(s) {}", stale);
@@ -358,6 +362,13 @@ public class LiveBarFeed {
         lastStaleAlert = now;
         notifications.notify("⚠️ IB live bars went quiet for " + stale + "; restarting the stream(s).");
       }
+    }
+    if (!silent.isEmpty() && (lastSilentAlert == null || !now.isBefore(lastSilentAlert.plus(STALE_ALERT_EVERY)))) {
+      lastSilentAlert = now;
+      String message = "IB sent no live bar update on any stream for " + config.getStaleAfterSeconds()
+          + " s in regular hours " + silent + "; is the account's real-time market data subscription for API missing?";
+      log.warn("Live bar feed: {}", message);
+      notifications.notify("⚠️ " + message);
     }
   }
 
@@ -473,6 +484,7 @@ public class LiveBarFeed {
     }
     updates.increment();
     stream.lastUpdateAt = clock.instant();
+    stream.lastIbUpdateAt = stream.lastUpdateAt;
     stream.lastPrice = bar.close();
     log.debug("Live bar update {}: time={} O={} H={} L={} C={} V={}", stream.key, bar.time(), bar.open(),
         bar.high(), bar.low(), bar.close(), bar.volume());
@@ -505,18 +517,38 @@ public class LiveBarFeed {
     return key.size().end(bar.time()).plusSeconds(config.getCloseGraceSeconds());
   }
 
-  /** Live streams quiet for staleAfterSeconds in regular hours while another stream updated within that time. */
+  /**
+   * Live streams quiet for staleAfterSeconds in regular hours while another stream had an update from IB within that
+   * time. A stream that just (re)started does not count as updating: otherwise, with no updates at all, the streams
+   * restarted in turn would keep blaming each other and restart forever.
+   */
   private List<Stream> quietStreams(Instant now) {
     if (!isRegularHours(now)) {
       return List.of();
     }
     Instant cutoff = now.minusSeconds(config.getStaleAfterSeconds());
     List<Stream> live = streams.values().stream().filter(Stream::isLive).toList();
-    boolean marketMoving = live.stream().anyMatch(s -> s.lastUpdateAt.isAfter(cutoff));
+    boolean marketMoving = live.stream().anyMatch(s -> s.lastIbUpdateAt != null && s.lastIbUpdateAt.isAfter(cutoff));
     if (!marketMoving) {
-      return List.of(); // nothing updates: a holiday or a quiet feed, not one broken stream
+      return List.of(); // nothing updates: a holiday or a feed IB doesn't update, not one broken stream
     }
     return live.stream().filter(s -> !s.lastUpdateAt.isAfter(cutoff)).toList();
+  }
+
+  /**
+   * In regular hours, every live stream when none had an update from IB for staleAfterSeconds since it started or
+   * last updated (a holiday, or IB sends history but no updates, as it does without a real-time subscription).
+   */
+  private List<Key> silentStreams(Instant now) {
+    if (!isRegularHours(now)) {
+      return List.of();
+    }
+    Instant cutoff = now.minusSeconds(config.getStaleAfterSeconds());
+    List<Stream> live = streams.values().stream().filter(Stream::isLive).toList();
+    if (live.isEmpty() || live.stream().anyMatch(s -> s.lastUpdateAt.isAfter(cutoff))) {
+      return List.of();
+    }
+    return live.stream().map(s -> s.key).sorted(Comparator.comparing(Key::toString)).toList();
   }
 
   public static boolean isRegularHours(Instant now) {
@@ -689,7 +721,10 @@ public class LiveBarFeed {
     MarketBar initialLast;
     MarketBar forming;
     MarketBar lastClosed;
+    /** When it became ready or last had an update from IB. */
     volatile Instant lastUpdateAt;
+    /** When it last had an update from IB; null until the first. */
+    volatile Instant lastIbUpdateAt;
     volatile double lastPrice;
 
     Stream(Key key, Instant openedAt) {

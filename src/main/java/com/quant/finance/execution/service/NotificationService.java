@@ -6,7 +6,9 @@ import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.telegram.telegrambots.meta.api.methods.ParseMode;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import org.telegram.telegrambots.meta.generics.TelegramClient;
 import tools.jackson.databind.ObjectMapper;
 
@@ -24,35 +26,48 @@ public class NotificationService {
         String message = convertToJson(alert);
         logMessage(message);
 
-        SendMessage msg = SendMessage.builder()
-            .chatId(properties.getClient().getTelegram().getChatId())
-            .text(message)
-            .parseMode("Markdown")
-            .build();
-        telegramClient.execute(msg);
-
+        send(message, null);
       }
     } catch (Exception e) {
       log.error(e.getMessage(), e);
     }
   }
 
+  /**
+   * Sends {@code message} as plain text: symbols, strategy names and IB or exception messages are passed in as they
+   * are, and Telegram would refuse Markdown that one of them breaks (an underscore in {@code kalman_trend}).
+   */
   public void notify(String message) {
+    sendSafely(message, null);
+  }
+
+  /** Sends {@code html} with Telegram's HTML formatting; put every value in it through {@link #escapeHtml}. */
+  public void notifyHtml(String html) {
+    sendSafely(html, ParseMode.HTML);
+  }
+
+  /** {@code text} made safe to put inside a {@link #notifyHtml} message. */
+  public static String escapeHtml(String text) {
+    return text == null ? "" : text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+  }
+
+  private void sendSafely(String text, String parseMode) {
     try {
       if (properties.getClient().getTelegram().isEnabled()) {
-        logMessage(message);
-
-        SendMessage msg = SendMessage.builder()
-            .chatId(properties.getClient().getTelegram().getChatId())
-            .text(message)
-            .parseMode("Markdown")
-            .build();
-        telegramClient.execute(msg);
-
+        logMessage(text);
+        send(text, parseMode);
       }
     } catch (Exception e) {
       log.error(e.getMessage(), e);
     }
+  }
+
+  private void send(String text, String parseMode) throws TelegramApiException {
+    telegramClient.execute(SendMessage.builder()
+        .chatId(properties.getClient().getTelegram().getChatId())
+        .text(text)
+        .parseMode(parseMode)
+        .build());
   }
 
   public String convertToJson(TVAlertDto model) {
