@@ -1,12 +1,15 @@
 package com.quant.finance.execution.controller;
 
 import com.quant.finance.execution.dto.api.MarketBarsDto;
+import com.quant.finance.execution.dto.api.MarketHoursDto;
 import com.quant.finance.execution.dto.api.MarketPricesDto;
 import com.quant.finance.execution.dto.api.MarketSubscriptionRequest;
 import com.quant.finance.execution.dto.api.MarketSubscriptionsDto;
 import com.quant.finance.execution.marketdata.BarSize;
 import com.quant.finance.execution.marketdata.IbMarketDataService;
 import com.quant.finance.execution.marketdata.LiveBarFeed;
+import com.quant.finance.execution.marketdata.MarketHoursService;
+import com.quant.finance.execution.marketdata.TradingHours;
 import com.quant.finance.execution.security.Roles;
 import jakarta.validation.Valid;
 import java.time.Instant;
@@ -44,6 +47,7 @@ public class MarketDataController {
 
   private final IbMarketDataService marketData;
   private final LiveBarFeed feed;
+  private final MarketHoursService marketHours;
 
   /** Historical bars with from <= time < to (ISO-8601 instants). */
   @GetMapping("/bars")
@@ -52,6 +56,17 @@ public class MarketDataController {
     String normalized = symbol(symbol);
     BarSize size = BarSize.from(timeframe);
     return MarketBarsDto.of(normalized, size.label, marketData.historicalBars(normalized, size, from, to));
+  }
+
+  /**
+   * The symbol's regular and extended sessions from IB (holidays and half-days included), and whether each is open
+   * now. DecisionEngine uses it to trade only in the session it is set to. Kept for a few hours after asking IB.
+   */
+  @GetMapping("/hours")
+  public MarketHoursDto hours(@RequestParam String symbol) {
+    String normalized = symbol(symbol);
+    TradingHours hours = marketHours.hours(normalized, java.time.Duration.ofSeconds(15));
+    return MarketHoursDto.of(normalized, hours, marketHours.now());
   }
 
   /** The live bar streams asked for, and the state of each. */

@@ -72,6 +72,9 @@ public class StockTradeExecutor implements TradeExecutor {
       OrderEntity parentOrderEntity =
           orderService.buildAndSaveParentOrder(tradeCommandDto, strategy, contractDetails,
               existingPosition);
+      // outside regular hours IB fills only limit orders, and only those sent with outsideRth
+      parentOrderEntity.setOutsideRth(Boolean.TRUE.equals(tradeCommandDto.getOutsideRth())
+          && parentOrderEntity.getOrderType() == OrderType.LMT);
       place(parentOrderEntity, strategy, contractDetails, tradeCommandDto.getHigh(), tradeCommandDto.getLow(),
           tradeCommandDto.getClose());
 
@@ -158,6 +161,7 @@ public class StockTradeExecutor implements TradeExecutor {
   public Order createParentOrder(OrderEntity orderEntity, ContractDetails contractDetails) {
     Order order = baseOrder(orderEntity, contractDetails.contract());
     order.tif(Types.TimeInForce.DAY);
+    order.outsideRth(orderEntity.isOutsideRth());
     setLimitOrAuxPrice(order, orderEntity, contractDetails);
 
     return order;

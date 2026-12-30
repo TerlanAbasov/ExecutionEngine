@@ -31,6 +31,11 @@ public class TradeCommandDto {
   private BigDecimal low;
   private BigDecimal high;
   private Long chatId;
+  /**
+   * Allow the order outside regular hours (pre-market, after-hours): only for a limit order, which IB then sends
+   * with outsideRth. DecisionEngine sets it in its extended-hours session.
+   */
+  private Boolean outsideRth;
   private String rawText;
   /** Who sent the command; set by the engine (controller / Telegram handler), never read from the request. */
   @JsonProperty(access = JsonProperty.Access.READ_ONLY)

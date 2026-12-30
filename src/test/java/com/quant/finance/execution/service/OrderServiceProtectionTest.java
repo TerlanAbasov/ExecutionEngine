@@ -219,4 +219,27 @@ class OrderServiceProtectionTest {
     assertThat(OrderService.describe(stop)).isEqualTo("STOP of 100 SELL 10 AAPL STP 77.37");
     assertThat(OrderService.describe(exit)).isEqualTo("EXIT SELL 10 AAPL LMT 86.44");
   }
+
+  @Test
+  void aNewSignalCancelsOnlyTheStrategysUnfilledEntriesForTheSymbol() {
+    var kalman = com.quant.finance.execution.entity.StrategyEntity.builder().id(3).name("kalman_trend").build();
+    var other = com.quant.finance.execution.entity.StrategyEntity.builder().id(4).name("kama_trend").build();
+    OrderEntity stale = OrderEntity.builder().brokerOrderId(1011363615).symbol("AAPL").action(Types.Action.BUY)
+        .orderType(OrderType.MKT).quantity(186d).status(OrderStatus.PreSubmitted).stopMode(StopMode.FIXED)
+        .strategy(kalman).build();
+    OrderEntity otherStrategys = OrderEntity.builder().brokerOrderId(2).symbol("AAPL").action(Types.Action.BUY)
+        .orderType(OrderType.MKT).quantity(5d).status(OrderStatus.PreSubmitted).stopMode(StopMode.FIXED)
+        .strategy(other).build();
+    OrderEntity itsStop = OrderEntity.builder().brokerOrderId(1011363617).parentOrderId(1011363615).symbol("AAPL")
+        .action(Types.Action.SELL).orderType(OrderType.STP).quantity(186d).status(OrderStatus.PreSubmitted)
+        .strategy(kalman).build();
+    when(repository.findBySymbolAndStatusIn(eq("AAPL"), anyList())).thenReturn(List.of(stale, otherStrategys, itsStop));
+
+    int cancelled = service.cancelUnfilledEntries("AAPL", kalman);
+
+    assertThat(cancelled).isEqualTo(1);
+    verify(ib).cancelOrder(eq(1011363615), any());
+    verify(ib, never()).cancelOrder(eq(2), any());
+    verify(ib, never()).cancelOrder(eq(1011363617), any()); // IB cancels the children with their entry
+  }
 }

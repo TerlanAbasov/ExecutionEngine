@@ -41,7 +41,8 @@ public class ContractService {
 
     Contract contract = buildContract(symbol, defineSecType(assetClass));
 
-    log.error(contract.toString());
+    log.info("Requesting contract details of {} {} (requestId={})", contract.symbol(), contract.getSecType(),
+        requestId);
     ibClient.getEClientSocket().reqContractDetails(requestId, contract);
 
     return contractFuture.orTimeout(properties.getParams().getContractFutureTimeout(),

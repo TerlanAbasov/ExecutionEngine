@@ -647,6 +647,29 @@ public class OrderService {
     return orders.size();
   }
 
+  /**
+   * Cancels {@code strategy}'s entries for {@code symbol} that are still working with nothing filled, before a newer
+   * signal for the same symbol goes out: the newer signal replaces them, and a queue of stale entries must never all
+   * fill at once. IB cancels a cancelled entry's protective children with it. A partly filled entry is left alone
+   * (its position needs its stop).
+   *
+   * @return how many were cancelled
+   */
+  @Transactional
+  public int cancelUnfilledEntries(String symbol, StrategyEntity strategy) {
+    List<OrderEntity> stale = findCancellableOrdersBySymbol(symbol).stream()
+        .filter(o -> o.getParentOrderId() == null && o.getStopMode() != null)
+        .filter(o -> o.getStrategy() != null && java.util.Objects.equals(o.getStrategy().getId(), strategy.getId()))
+        .filter(o -> o.getExecutions().isEmpty())
+        .toList();
+    if (!stale.isEmpty()) {
+      log.info("New signal for {} ({}): cancelling {} unfilled earlier entr{}: {}", symbol, strategy.getName(),
+          stale.size(), stale.size() == 1 ? "y" : "ies", stale.stream().map(OrderService::describe).toList());
+      stale.forEach(this::cancelIfIsActive);
+    }
+    return stale.size();
+  }
+
   private void cancelIfIsActive(OrderEntity order) {
     if (order.getStatus().isActive() || order.getStatus() == OrderStatus.ApiPending) {
       log.info("Cancelling order with id={}, status={} ({})", order.getBrokerOrderId(),

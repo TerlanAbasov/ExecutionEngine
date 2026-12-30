@@ -273,4 +273,16 @@ class StockTradeExecutorTest {
     assertThat(StockTradeExecutor.expectedEntry(market, high, low, null)).isEqualByComparingTo("102");
     assertThat(StockTradeExecutor.expectedEntry(shortMarket, high, low, null)).isEqualByComparingTo("98");
   }
+
+  @Test
+  void anExtendedHoursEntryGoesOutWithOutsideRthAndARegularOneWithout() {
+    StrategyEntity strategy = strategy(StopMode.FIXED, null, null, TakeProfitMode.FIXED, null);
+    OrderEntity order = entry(strategy);
+    order.setOrderType(OrderType.LMT);
+    order.setLimitPrice(new BigDecimal("100"));
+
+    assertThat(executor.createParentOrder(order, details).outsideRth()).isFalse();
+    order.setOutsideRth(true);
+    assertThat(executor.createParentOrder(order, details).outsideRth()).isTrue();
+  }
 }
