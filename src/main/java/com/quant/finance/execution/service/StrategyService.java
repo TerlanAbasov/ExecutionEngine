@@ -13,6 +13,10 @@ import com.quant.finance.execution.util.EngineUtil;
 import io.micrometer.context.ContextSnapshot;
 import io.micrometer.context.ContextSnapshotFactory;
 import java.math.BigDecimal;
+import com.ib.client.OrderType;
+import com.quant.finance.execution.marketdata.MarketHoursService;
+import com.quant.finance.execution.marketdata.TradingHours;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +29,9 @@ import org.springframework.stereotype.Service;
 public class StrategyService {
   /** IB answers contract requests on its own reader thread; this carries the caller's trace over to it. */
   private static final ContextSnapshotFactory CONTEXT_SNAPSHOTS = ContextSnapshotFactory.builder().build();
+  private static final java.time.Duration MARKET_HOURS_WAIT = java.time.Duration.ofSeconds(10);
+  private static final java.time.format.DateTimeFormatter OPENS =
+      java.time.format.DateTimeFormatter.ofPattern("EEE d MMM HH:mm z", java.util.Locale.ENGLISH);
 
   private final StrategyRepository repository;
   private final NotificationService notificationService;
@@ -33,6 +40,8 @@ public class StrategyService {
   private final ContractService contractService;
   private final TradeService tradeService;
   private final KillSwitchGuard killSwitchGuard;
+  private final MarketHoursService marketHours;
+  private final OrderService orderService;
 
   public void executeStrategy(AlertEntity alert) {
     try {
@@ -59,10 +68,16 @@ public class StrategyService {
       }
 
       Optional<String> blocked = tradingRefusal(optionalStrategy.get(), symbol, alert.getAction(), position);
+      if (blocked.isEmpty() && !"CRYPTO".equals(alert.getAssetClass())) {
+        blocked = marketClosedRefusal(optionalStrategy.get(), symbol, alert.getAction(), position, false);
+      }
       if (blocked.isPresent()) {
         alertService.updateStateAndDescription(alert, AlertState.PROCESSED, "Refused: " + blocked.get());
         notificationService.notify("Alert refused: " + blocked.get());
         return;
+      }
+      if (!"CRYPTO".equals(alert.getAssetClass())) {
+        orderService.cancelUnfilledEntries(symbol, optionalStrategy.get());
       }
 
       ContextSnapshot trace = CONTEXT_SNAPSHOTS.captureAll();
@@ -114,10 +129,15 @@ public class StrategyService {
 
       Optional<String> blocked =
           tradingRefusal(optionalStrategy.get(), symbol, tradeCommandDto.getAction(), position);
+      if (blocked.isEmpty()) {
+        blocked = marketClosedRefusal(optionalStrategy.get(), symbol, tradeCommandDto.getAction(), position,
+            Boolean.TRUE.equals(tradeCommandDto.getOutsideRth()));
+      }
       if (blocked.isPresent()) {
         log.warn("Command refused: {}", blocked.get());
         return blocked;
       }
+      orderService.cancelUnfilledEntries(symbol, optionalStrategy.get());
 
       ContextSnapshot trace = CONTEXT_SNAPSHOTS.captureAll();
       contractService.requestContract(tradeCommandDto.getIdentifier(), "STK")
@@ -236,6 +256,48 @@ public class StrategyService {
     }
 
     return new StrategyCheck(strategyEntity, null);
+  }
+
+  /**
+   * An entry (an order that doesn't close the position) while the regular session is closed: IB would hold a DAY
+   * order until the open, so signals sent overnight piled up and all went out at 09:30. Allowed in pre-market and
+   * after-hours only when the command asks for it ({@code outsideRth}) and the strategy's order for that side is a
+   * limit order (IB never fills market orders outside regular hours). Exits are never refused. Without the hours
+   * (IB doesn't answer), the entry is let through: the order needs IB anyway.
+   */
+  Optional<String> marketClosedRefusal(StrategyEntity strategy, String symbol, Action action, Position position,
+                                       boolean outsideRth) {
+    if (closes(action, position)) {
+      return Optional.empty();
+    }
+    Optional<TradingHours> known = marketHours.hoursIfKnown(symbol, MARKET_HOURS_WAIT);
+    if (known.isEmpty()) {
+      return Optional.empty();
+    }
+    TradingHours hours = known.get();
+    Instant now = marketHours.now();
+    if (hours.regularOpen(now)) {
+      return Optional.empty();
+    }
+    String what = action + " " + symbol + " (" + strategy.getName() + ")";
+    if (outsideRth && hours.extendedOpen(now)) {
+      OrderType type = action == Action.BUY ? strategy.getBuyOrderType() : strategy.getSellOrderType();
+      if (type == OrderType.LMT) {
+        log.info("{} goes out in extended hours as a limit order", what);
+        return Optional.empty();
+      }
+      return Optional.of(what + " not sent: outside regular hours only limit orders fill, and strategy '"
+          + strategy.getName() + "' uses " + type + " for " + action);
+    }
+    String opens = hours.currentOrNextRegular(now)
+        .map(s -> "; the regular session opens " + OPENS.withZone(hours.zone()).format(s.start()))
+        .orElse("");
+    return Optional.of(what + " not sent: the market is closed" + opens);
+  }
+
+  private static boolean closes(Action action, Position position) {
+    double existingQuantity = position != null && position.getQuantity() != null ? position.getQuantity() : 0d;
+    return (Action.SELL.equals(action) && existingQuantity > 0) || (Action.BUY.equals(action) && existingQuantity < 0);
   }
 
   /**

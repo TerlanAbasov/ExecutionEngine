@@ -119,6 +119,10 @@ public class OrderEntity {
   @Column(length = 64)
   private String createdBy;
 
+  /** Send with IB's outsideRth (a limit order in pre-market or after-hours); per send, not stored. */
+  @jakarta.persistence.Transient
+  private boolean outsideRth;
+
   @OneToMany(mappedBy = "order", cascade = {CascadeType.PERSIST, CascadeType.MERGE},
       fetch = FetchType.LAZY)
   @Setter(AccessLevel.NONE)

@@ -29,7 +29,8 @@ class MarketDataControllerTest {
 
   private final IbMarketDataService service = mock(IbMarketDataService.class);
   private final LiveBarFeed feed = mock(LiveBarFeed.class);
-  private final MarketDataController controller = new MarketDataController(service, feed);
+  private final MarketDataController controller = new MarketDataController(service, feed,
+      mock(com.quant.finance.execution.marketdata.MarketHoursService.class));
 
   @Test
   void barsNormaliseTheSymbolAndTimeframeAndCarryIsoTimes() {
