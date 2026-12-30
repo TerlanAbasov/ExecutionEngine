@@ -377,6 +377,69 @@ public class OrderService {
     return repository.save(order);
   }
 
+  /**
+   * The trailing stop that replaces {@code stop} once the price reached its trigger: TRAIL by the planned percentage,
+   * starting at the planned price, for the same quantity, recorded under the same entry.
+   */
+  @Transactional
+  public OrderEntity buildAndSaveTrailingStop(OrderEntity stop) {
+    OrderEntity order = OrderEntity.builder()
+        .brokerOrderId(IBClient.getNextOrderId())
+        .alert(stop.getAlert())
+        .strategy(stop.getStrategy())
+        .symbol(stop.getSymbol())
+        .contractId(stop.getContractId())
+        .action(stop.getAction())
+        .quantity(stop.getQuantity())
+        .status(ApiPending)
+        .orderType(OrderType.TRAIL)
+        .parentOrderId(stop.getParentOrderId())
+        .stopLossPrice(stop.getAdjustedStopPrice())
+        .trailingPercent(stop.getAdjustedTrailingPercent())
+        .traceId(stop.getTraceId())
+        .createdBy(StopTrailer.PLACER)
+        .stopMode(stop.getStopMode())
+        .takeProfitMode(stop.getTakeProfitMode())
+        .build();
+    return repository.save(order);
+  }
+
+  /** Working fixed stops planned to turn into trailing stops at a price (see {@link StopTrailer}). */
+  @Transactional(readOnly = true)
+  public List<OrderEntity> findStopsToTrail() {
+    return findCancellableOrders().stream()
+        .filter(o -> o.getOrderType() == OrderType.STP && o.getParentOrderId() != null
+            && o.getTriggerPrice() != null && o.getAdjustedTrailingPercent() != null
+            && o.getAdjustedStopPrice() != null)
+        .toList();
+  }
+
+  /**
+   * Cancels the other working protective orders of {@code entryBrokerOrderId} once one of them ({@code filledId})
+   * filled. IB's OCA group covers the bracket's own children, but not a backup stop or trailing stop sent later,
+   * which would otherwise stay working on a flat position and could open the opposite one.
+   *
+   * @return how many cancels were sent
+   */
+  @Transactional
+  public int cancelOtherProtectiveOrders(String symbol, int entryBrokerOrderId, int filledId) {
+    List<OrderEntity> others = findCancellableOrdersBySymbol(symbol).stream()
+        .filter(o -> o.getParentOrderId() != null && o.getParentOrderId() == entryBrokerOrderId
+            && o.getBrokerOrderId() != filledId)
+        .toList();
+    if (!others.isEmpty()) {
+      log.info("Protective order {} of entry {} for {} filled: cancelling its other protective order(s) {}", filledId,
+          entryBrokerOrderId, symbol, others.stream().map(OrderEntity::getBrokerOrderId).toList());
+      others.forEach(this::cancelIfIsActive);
+    }
+    return others.size();
+  }
+
+  /** Sends IB a cancel for {@code order} if it is still working. */
+  public void cancelIfWorking(OrderEntity order) {
+    cancelIfIsActive(order);
+  }
+
   /** A trailing stop's current price as IB reported it; saved only when it changed. */
   @Transactional
   public void recordReportedStop(int brokerOrderId, double stopPrice) {

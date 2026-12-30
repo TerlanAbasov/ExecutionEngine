@@ -242,4 +242,20 @@ class OrderServiceProtectionTest {
     verify(ib, never()).cancelOrder(eq(2), any());
     verify(ib, never()).cancelOrder(eq(1011363617), any()); // IB cancels the children with their entry
   }
+
+  @Test
+  void aFilledTakeProfitCancelsTheBackupStopOfItsEntryOnly() {
+    OrderEntity backupStop = OrderEntity.builder().brokerOrderId(1011363675).parentOrderId(1011363672).symbol("AAPL")
+        .action(Types.Action.BUY).orderType(OrderType.STP).quantity(185d).status(OrderStatus.PreSubmitted).build();
+    OrderEntity otherEntrysStop = OrderEntity.builder().brokerOrderId(1011363700).parentOrderId(1011363699)
+        .symbol("AAPL").action(Types.Action.BUY).orderType(OrderType.STP).quantity(10d)
+        .status(OrderStatus.PreSubmitted).build();
+    when(repository.findBySymbolAndStatusIn(eq("AAPL"), anyList())).thenReturn(List.of(backupStop, otherEntrysStop));
+
+    int cancelled = service.cancelOtherProtectiveOrders("AAPL", 1011363672, 1011363673);
+
+    assertThat(cancelled).isEqualTo(1);
+    verify(ib).cancelOrder(eq(1011363675), any());
+    verify(ib, never()).cancelOrder(eq(1011363700), any());
+  }
 }
