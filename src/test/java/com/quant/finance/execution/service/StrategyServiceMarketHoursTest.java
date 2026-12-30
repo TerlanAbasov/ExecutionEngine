@@ -35,7 +35,8 @@ class StrategyServiceMarketHoursTest {
     marketHours = mock(MarketHoursService.class);
     service = new StrategyService(mock(StrategyRepository.class), mock(NotificationService.class),
         mock(PositionService.class), mock(AlertService.class), mock(ContractService.class), mock(TradeService.class),
-        mock(KillSwitchGuard.class), marketHours, mock(OrderService.class));
+        mock(KillSwitchGuard.class), marketHours, mock(OrderService.class),
+        mock(EndOfDayCloseService.class));
     ContractDetails details = new ContractDetails();
     details.timeZoneId("US/Eastern");
     details.liquidHours("20261230:0930-20261230:1600");
@@ -81,5 +82,19 @@ class StrategyServiceMarketHoursTest {
     when(marketHours.hoursIfKnown(eq("TQQQ"), any())).thenReturn(Optional.empty());
 
     assertThat(refusal(OVERNIGHT, Action.BUY, 0, false)).isEmpty();
+  }
+
+  @Test
+  void aSignalForTheSideAlreadyHeldIsIgnoredAndTheOppositeSideIsNot() {
+    Position shortMull = Position.builder().symbol("MULL").quantity(-12254d).build();
+    StrategyEntity kama = StrategyEntity.builder().name("kama_trend").build();
+
+    assertThat(StrategyService.alreadyHeld(Action.SELL, "MULL", shortMull, kama)).hasValue(
+        "Already short 12254 MULL: SELL from kama_trend ignored (it would add to the position)");
+    assertThat(StrategyService.alreadyHeld(Action.BUY, "MULL", shortMull, kama)).isEmpty(); // closes it
+    assertThat(StrategyService.alreadyHeld(Action.SELL, "MULL", null, kama)).isEmpty(); // opens one
+    assertThat(StrategyService.alreadyHeld(Action.BUY, "MULL",
+        Position.builder().symbol("MULL").quantity(5d).build(), kama)).hasValueSatisfying(r ->
+        assertThat(r).startsWith("Already long 5 MULL"));
   }
 }

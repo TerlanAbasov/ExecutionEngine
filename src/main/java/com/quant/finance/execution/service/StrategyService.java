@@ -42,6 +42,7 @@ public class StrategyService {
   private final KillSwitchGuard killSwitchGuard;
   private final MarketHoursService marketHours;
   private final OrderService orderService;
+  private final EndOfDayCloseService endOfDayClose;
 
   public void executeStrategy(AlertEntity alert) {
     try {
@@ -70,6 +71,9 @@ public class StrategyService {
       Optional<String> blocked = tradingRefusal(optionalStrategy.get(), symbol, alert.getAction(), position);
       if (blocked.isEmpty() && !"CRYPTO".equals(alert.getAssetClass())) {
         blocked = marketClosedRefusal(optionalStrategy.get(), symbol, alert.getAction(), position, false);
+      }
+      if (blocked.isEmpty() && !"CRYPTO".equals(alert.getAssetClass())) {
+        blocked = endOfDayClose.entryRefusal(symbol, closes(alert.getAction(), position));
       }
       if (blocked.isPresent()) {
         alertService.updateStateAndDescription(alert, AlertState.PROCESSED, "Refused: " + blocked.get());
@@ -104,15 +108,39 @@ public class StrategyService {
   }
 
   /**
+   * Why a command did not go out. {@code ignored}: nothing was wrong, the account already holds the position the
+   * signal asks for (a SELL while short, a BUY while long), so there was nothing to do; otherwise a rule refused it.
+   */
+  public record Refusal(String reason, boolean ignored) {
+    static Optional<Refusal> of(String reason) {
+      return Optional.of(new Refusal(reason, false));
+    }
+  }
+
+  /**
+   * A signal for the direction already held: a strategy turning SHORT again (after a flat bar) while the account is
+   * still short. Opening more would double the position and closing takes the opposite side, so it is ignored.
+   */
+  static Optional<String> alreadyHeld(Action action, String symbol, Position position, StrategyEntity strategy) {
+    double held = position != null && position.getQuantity() != null ? position.getQuantity() : 0d;
+    if ((Action.SELL.equals(action) && held < 0) || (Action.BUY.equals(action) && held > 0)) {
+      String side = held < 0 ? "short" : "long";
+      return Optional.of("Already " + side + " " + new java.text.DecimalFormat("0.####").format(Math.abs(held)) + " "
+          + symbol + ": " + action + " from " + strategy.getName() + " ignored (it would add to the position)");
+    }
+    return Optional.empty();
+  }
+
+  /**
    * Checks the command and requests its contract; the order itself is placed once IB answers.
    *
    * @return why the command was refused, or empty when it was accepted
    */
-  public Optional<String> executeStrategy(TradeCommandDto tradeCommandDto) {
+  public Optional<Refusal> executeStrategy(TradeCommandDto tradeCommandDto) {
     try {
       StrategyCheck check = checkStrategy(tradeCommandDto.getStrategy(), tradeCommandDto.getHigh());
       if (check.isRefused()) {
-        return Optional.of(check.refusal());
+        return Refusal.of(check.refusal());
       }
       Optional<StrategyEntity> optionalStrategy = Optional.of(check.strategy());
 
@@ -121,9 +149,15 @@ public class StrategyService {
 
       log.info("Position validation. alertSymbol={}, existingPosition={}", symbol, position);
 
+      Optional<String> alreadyHeld = alreadyHeld(tradeCommandDto.getAction(), symbol, position,
+          optionalStrategy.get());
+      if (alreadyHeld.isPresent()) {
+        log.info("Command ignored: {}", alreadyHeld.get());
+        return Optional.of(new Refusal(alreadyHeld.get(), true));
+      }
       if (!checkIfQuantityExecutable(tradeCommandDto, optionalStrategy.get(), position)) {
         log.error("Quantity check is false for {}", tradeCommandDto);
-        return Optional.of("Quantity check failed: " + tradeCommandDto.getAction() + " " + symbol
+        return Refusal.of("Quantity check failed: " + tradeCommandDto.getAction() + " " + symbol
             + " is not allowed with the current position");
       }
 
@@ -133,9 +167,12 @@ public class StrategyService {
         blocked = marketClosedRefusal(optionalStrategy.get(), symbol, tradeCommandDto.getAction(), position,
             Boolean.TRUE.equals(tradeCommandDto.getOutsideRth()));
       }
+      if (blocked.isEmpty()) {
+        blocked = endOfDayClose.entryRefusal(symbol, closes(tradeCommandDto.getAction(), position));
+      }
       if (blocked.isPresent()) {
         log.warn("Command refused: {}", blocked.get());
-        return blocked;
+        return blocked.map(reason -> new Refusal(reason, false));
       }
       orderService.cancelUnfilledEntries(symbol, optionalStrategy.get());
 
@@ -159,7 +196,7 @@ public class StrategyService {
     } catch (Exception e) {
       log.error("Failed to request positions", e);
       notificationService.notify("Failed to request positions: " + e.getMessage());
-      return Optional.of("Failed to request positions: " + e.getMessage());
+      return Refusal.of("Failed to request positions: " + e.getMessage());
     }
   }
 

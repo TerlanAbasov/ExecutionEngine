@@ -48,6 +48,18 @@ class TradeControllerTest {
   }
 
   @Test
+  void aSignalForThePositionAlreadyHeldIsIgnoredWith200NotAnError() {
+    login("decision-engine", "SERVICE");
+    org.mockito.Mockito.when(dispatcher.dispatch(any())).thenReturn(CommandResult.ignored(
+        "ℹ️ Already short 12254 MULL: SELL from kama_trend ignored (it would add to the position)", "t1"));
+
+    ResponseEntity<CommandResult> response = controller.executeCommand(command(BotCommand.SELL));
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(response.getBody().status()).isEqualTo(CommandResult.Status.IGNORED);
+  }
+
+  @Test
   void userMayNotRestartTheEngine() {
     login("alice", "USER");
 
