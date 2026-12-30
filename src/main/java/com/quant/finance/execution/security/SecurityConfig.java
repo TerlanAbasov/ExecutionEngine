@@ -65,6 +65,7 @@ public class SecurityConfig {
             .hasAnyRole(USER, ADMIN)
             .requestMatchers("/api/v1/strategies/**", "/api/v1/kill-switches/**").hasRole(ADMIN)
             .requestMatchers(HttpMethod.POST, "/api/v1/engine/**").hasRole(ADMIN)
+            .requestMatchers(HttpMethod.PUT, "/api/v1/end-of-day-close").hasRole(ADMIN)
             .requestMatchers(HttpMethod.POST, "/api/v1/positions/close-all", "/api/v1/orders/cancel-open")
             .hasRole(ADMIN)
 

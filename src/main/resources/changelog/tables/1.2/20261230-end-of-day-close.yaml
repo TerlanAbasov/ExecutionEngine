@@ -1,0 +1,50 @@
+databaseChangeLog:
+    -   changeSet:
+            id: 20261230-end-of-day-close
+            author: Tarlan Abasov
+            comment: >
+                The end-of-day close setting (one row, id 1): when enabled, every stock position is closed
+                minutes_before_close before the regular close and no entry opens after that until the next trading
+                day. last_run_date is the New York trading day it last closed on. Starts off.
+            changes:
+                -   createTable:
+                        tableName: end_of_day_close
+                        columns:
+                            -   column:
+                                    name: id
+                                    type: INT
+                                    constraints:
+                                        primaryKey: true
+                            -   column:
+                                    name: enabled
+                                    type: BOOLEAN
+                                    defaultValueBoolean: false
+                                    constraints:
+                                        nullable: false
+                            -   column:
+                                    name: minutes_before_close
+                                    type: INT
+                                    defaultValueNumeric: 5
+                                    constraints:
+                                        nullable: false
+                            -   column:
+                                    name: last_run_date
+                                    type: DATE
+                            -   column:
+                                    name: updated_by
+                                    type: VARCHAR(100)
+                            -   column:
+                                    name: updated_at
+                                    type: TIMESTAMP
+                -   insert:
+                        tableName: end_of_day_close
+                        columns:
+                            -   column:
+                                    name: id
+                                    valueNumeric: 1
+                            -   column:
+                                    name: enabled
+                                    valueBoolean: false
+                            -   column:
+                                    name: minutes_before_close
+                                    valueNumeric: 5

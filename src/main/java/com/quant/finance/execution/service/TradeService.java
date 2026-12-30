@@ -45,7 +45,7 @@ public class TradeService {
     executor.trade(tradeCommandDto, strategy, contractDetails, existingPosition);
   }
 
-  public Optional<String> buy(TradeCommandDto commandDto) {
+  public Optional<StrategyService.Refusal> buy(TradeCommandDto commandDto) {
     return strategyService.executeStrategy(commandDto);
 /*    Types.SecType secType = Types.SecType.STK;
 
@@ -53,7 +53,7 @@ public class TradeService {
     executor.buy(commandDto)*/
   }
 
-  public Optional<String> sell(TradeCommandDto commandDto) {
+  public Optional<StrategyService.Refusal> sell(TradeCommandDto commandDto) {
     return strategyService.executeStrategy(commandDto);
     /*Types.SecType secType = Types.SecType.STK;
 

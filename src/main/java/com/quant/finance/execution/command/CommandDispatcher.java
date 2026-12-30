@@ -136,9 +136,12 @@ public class CommandDispatcher {
     }
   }
 
-  private static CommandResult trade(Optional<String> refusal, String acceptedMessage, String traceId) {
+  private static CommandResult trade(Optional<com.quant.finance.execution.service.StrategyService.Refusal> refusal,
+                                     String acceptedMessage, String traceId) {
     return refusal
-        .map(reason -> CommandResult.rejected("❌ " + reason, traceId))
+        .map(r -> r.ignored()
+            ? CommandResult.ignored("ℹ️ " + r.reason(), traceId)
+            : CommandResult.rejected("❌ " + r.reason(), traceId))
         .orElseGet(() -> CommandResult.accepted(acceptedMessage, traceId));
   }
 

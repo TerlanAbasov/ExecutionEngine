@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Runs a trade/engine command. Answers JSON {status, message, traceId}: 200 ACCEPTED, 422 REJECTED (a rule refused
+ * Runs a trade/engine command. Answers JSON {status, message, traceId}: 200 ACCEPTED or IGNORED (already holding what the signal asks for), 422 REJECTED (a rule refused
  * it), 403 when the caller's role may not send that command, 500 FAILED.
  */
 @Slf4j
@@ -58,7 +58,7 @@ public class TradeController {
 
     CommandResult result = commandDispatcher.dispatch(commandDto);
     HttpStatus status = switch (result.status()) {
-      case ACCEPTED -> HttpStatus.OK;
+      case ACCEPTED, IGNORED -> HttpStatus.OK;
       case REJECTED -> HttpStatus.UNPROCESSABLE_CONTENT;
       case FAILED -> HttpStatus.INTERNAL_SERVER_ERROR;
     };
