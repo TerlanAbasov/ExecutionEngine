@@ -159,7 +159,7 @@ class StockTradeExecutorTest {
   }
 
   @Test
-  void fixedThenTrailSendsAStopWithAnAdjustmentToTrail() {
+  void fixedThenTrailSendsAPlainStopWithoutIbsAdjustmentFields() {
     StrategyEntity strategy = strategy(StopMode.FIXED_THEN_TRAIL, "1", "3", TakeProfitMode.FIXED, null);
 
     place(entry(strategy), strategy);
@@ -167,16 +167,15 @@ class StockTradeExecutorTest {
     Order stop = sentOrders(3).get(2);
     assertThat(stop.orderType()).isEqualTo(OrderType.STP);
     assertThat(stop.auxPrice()).isEqualTo(99.0);
-    assertThat(stop.triggerPrice()).isEqualTo(103.0);
-    assertThat(stop.adjustedOrderType()).isEqualTo(OrderType.TRAIL);
-    assertThat(stop.adjustedStopPrice()).isEqualTo(101.97);
-    assertThat(stop.adjustableTrailingUnit()).isEqualTo(1);
-    assertThat(stop.adjustedTrailingAmount()).isEqualTo(1.0);
+    // IB rejected these with "Invalid value in field # 6269"; StopTrailer swaps in the trail at 103 instead
+    assertThat(stop.triggerPrice()).isEqualTo(Double.MAX_VALUE);
+    assertThat(stop.adjustedOrderType()).isNotEqualTo(OrderType.TRAIL);
+    assertThat(stop.adjustedTrailingAmount()).isEqualTo(Double.MAX_VALUE);
     assertThat(stop.transmit()).isTrue();
   }
 
   @Test
-  void trailAfterTargetSendsNoLimitOnlyTheStopThatTightensAtTheTarget() {
+  void trailAfterTargetSendsNoLimitOnlyAPlainStop() {
     StrategyEntity strategy = strategy(StopMode.FIXED, null, null, TakeProfitMode.TRAIL_AFTER_TARGET, "0.5");
 
     place(entry(strategy), strategy);
@@ -184,8 +183,7 @@ class StockTradeExecutorTest {
     List<Order> sent = sentOrders(2);
     Order stop = sent.get(1);
     assertThat(stop.orderType()).isEqualTo(OrderType.STP);
-    assertThat(stop.triggerPrice()).isEqualTo(110.0);
-    assertThat(stop.adjustedTrailingAmount()).isEqualTo(0.5);
+    assertThat(stop.triggerPrice()).isEqualTo(Double.MAX_VALUE);
     assertThat(stop.transmit()).isTrue();
   }
 

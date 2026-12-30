@@ -102,6 +102,12 @@ public class ProtectionGuard {
   public synchronized void onProtectiveRejected(OrderEntity child, String reason) {
     log.warn("Protection guard: protective {} {} order {} of entry {} for {} rejected: {}", child.getAction(),
         child.getOrderType(), child.getBrokerOrderId(), child.getParentOrderId(), child.getSymbol(), reason);
+    if (StopTrailer.PLACER.equals(child.getCreatedBy())) {
+      // the fixed stop it was to replace is still working: the position keeps that one
+      log.warn("Protection guard: trailing stop {} for {} rejected; the fixed stop stays in place",
+          child.getBrokerOrderId(), child.getSymbol());
+      return;
+    }
     if (fallbackStops.remove(child.getBrokerOrderId())) {
       closePosition(child.getSymbol(), "its backup stop " + child.getBrokerOrderId() + " was rejected too ("
           + reason + ")", 1);
@@ -149,6 +155,12 @@ public class ProtectionGuard {
       return;
     }
     if (order.getParentOrderId() != null) {
+      int siblings = orderService.cancelOtherProtectiveOrders(order.getSymbol(), order.getParentOrderId(),
+          order.getBrokerOrderId());
+      if (siblings > 0) {
+        log.info("Protection guard: protective order {} for {} filled; cancelled {} other protective order(s)",
+            order.getBrokerOrderId(), order.getSymbol(), siblings);
+      }
       int cancelled = orderService.cancelWorkingExits(order.getSymbol(), order.getParentOrderId());
       if (cancelled > 0) {
         log.info("Protection guard: protective order {} for {} filled; cancelled {} working exit(s)",

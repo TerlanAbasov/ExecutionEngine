@@ -171,6 +171,10 @@ public class StockTradeExecutor implements TradeExecutor {
    * A protective child as IB needs it. It is GTC, so it keeps protecting a position held overnight (IB cancels the
    * children itself if the DAY entry expires unfilled), and triggers in regular trading hours only. Both children
    * share one OCA group: when one fills, IB cancels the other.
+   *
+   * <p>A stop that should turn into a trailing stop at a price (FIXED_THEN_TRAIL, TRAIL_AFTER_TARGET) goes out as a
+   * plain STP: IB rejected its adjustable-stop fields ("Invalid value in field # 6269"). The plan stays on the order
+   * row, and {@link StopTrailer} swaps in the trailing stop when the price gets there.
    */
   static Order createChildOrder(OrderEntity orderEntity, ProtectiveOrders.Child child, Order parent, boolean last) {
     Order order = new Order();
@@ -195,14 +199,6 @@ public class StockTradeExecutor implements TradeExecutor {
       throw new IllegalStateException("Unexpected protective order type " + child.type());
     }
 
-    ProtectiveOrders.Adjustment adjustment = child.adjustment();
-    if (adjustment != null) {
-      order.triggerPrice(adjustment.triggerPrice().doubleValue());
-      order.adjustedOrderType(OrderType.TRAIL);
-      order.adjustedStopPrice(adjustment.stopPrice().doubleValue());
-      order.adjustableTrailingUnit(1); // percent
-      order.adjustedTrailingAmount(adjustment.trailingPercent().doubleValue());
-    }
     order.transmit(last);
     return order;
   }

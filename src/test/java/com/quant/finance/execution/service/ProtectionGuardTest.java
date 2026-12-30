@@ -285,7 +285,20 @@ class ProtectionGuardTest {
     guard.onOrderFilled(new OrderFilledEvent(102));
 
     verify(orders).cancelWorkingExits("SNDK", 100);
+    verify(orders).cancelOtherProtectiveOrders("SNDK", 100, 102); // a backup stop is outside IB's OCA group
     verify(orders, never()).cancelProtectiveOrdersOlderThan(anyString(), org.mockito.ArgumentMatchers.anyInt());
+    verify(retries, never()).schedule(any(Runnable.class), anyLong(), any());
+  }
+
+  @Test
+  void aRejectedTrailingStopKeepsTheFixedStopAndSendsNoBackup() {
+    OrderEntity trail = OrderEntity.builder().brokerOrderId(700).parentOrderId(100).symbol("SNDK")
+        .action(Types.Action.SELL).orderType(OrderType.TRAIL).createdBy(StopTrailer.PLACER).build();
+
+    guard.onProtectiveRejected(trail, "code=201");
+
+    verify(orders, never()).buildAndSaveBackupStop(any(), any(), any(), org.mockito.ArgumentMatchers.anyDouble());
+    verify(ib, never()).placeOrder(any(Contract.class), any(Order.class));
     verify(retries, never()).schedule(any(Runnable.class), anyLong(), any());
   }
 }
