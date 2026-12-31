@@ -4,8 +4,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.quant.finance.execution.config.ExecutionParam;
-import com.quant.finance.execution.entity.AppParamEntity;
-import com.quant.finance.execution.repository.AppParamRepository;
+import com.quant.finance.execution.model.AppParamRow;
+import com.quant.finance.execution.repository.AppParamStore;
 import java.util.List;
 import java.util.Map;
 import org.springframework.mock.env.MockEnvironment;
@@ -17,9 +17,9 @@ public final class TestParams {
   }
 
   public static AppParamService with(Map<ExecutionParam, String> values) {
-    AppParamRepository repository = mock(AppParamRepository.class);
+    AppParamStore repository = mock(AppParamStore.class);
     when(repository.findByScope(AppParamService.SCOPE)).thenReturn(values.entrySet().stream().map(e -> {
-      AppParamEntity row = new AppParamEntity();
+      AppParamRow row = new AppParamRow();
       row.setScope(AppParamService.SCOPE);
       row.setParamKey(e.getKey().key());
       row.setParamValue(e.getValue());
