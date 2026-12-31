@@ -33,6 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -82,6 +83,7 @@ public class TradeReportService {
       }));
   private volatile LocalDate lastDayReport;
 
+  @Autowired
   public TradeReportService(ExecutionRepository executions, OrderRepository orders, PositionService positions,
                             AccountService account, MarketHoursService marketHours,
                             NotificationService notifications, AppParamService params) {
