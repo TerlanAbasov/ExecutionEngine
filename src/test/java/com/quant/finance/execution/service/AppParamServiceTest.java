@@ -11,8 +11,8 @@ import static org.mockito.Mockito.when;
 
 import com.quant.finance.execution.config.ExecutionParam;
 import com.quant.finance.execution.dto.api.AppParamDto;
-import com.quant.finance.execution.entity.AppParamEntity;
-import com.quant.finance.execution.repository.AppParamRepository;
+import com.quant.finance.execution.model.AppParamRow;
+import com.quant.finance.execution.repository.AppParamStore;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,14 +26,14 @@ import org.springframework.web.server.ResponseStatusException;
 
 class AppParamServiceTest {
 
-  private final List<AppParamEntity> rows = new ArrayList<>();
-  private AppParamRepository repository;
+  private final List<AppParamRow> rows = new ArrayList<>();
+  private AppParamStore repository;
   private MockEnvironment environment;
   private NotificationService notifications;
   private AppParamService service;
 
-  private static AppParamEntity row(String key, String value) {
-    AppParamEntity row = new AppParamEntity();
+  private static AppParamRow row(String key, String value) {
+    AppParamRow row = new AppParamRow();
     row.setScope(AppParamService.SCOPE);
     row.setParamKey(key);
     row.setParamValue(value);
@@ -42,18 +42,18 @@ class AppParamServiceTest {
 
   @BeforeEach
   void setUp() {
-    repository = mock(AppParamRepository.class);
+    repository = mock(AppParamStore.class);
     when(repository.findByScope(AppParamService.SCOPE)).thenAnswer(call -> List.copyOf(rows));
     when(repository.findByScopeAndParamKey(any(), any())).thenAnswer(call -> rows.stream()
         .filter(r -> r.getParamKey().equals(call.getArgument(1))).findFirst());
     when(repository.save(any())).thenAnswer(call -> {
-      AppParamEntity saved = call.getArgument(0);
+      AppParamRow saved = call.getArgument(0);
       if (!rows.contains(saved)) {
         rows.add(saved);
       }
       return saved;
     });
-    org.mockito.Mockito.doAnswer(call -> rows.remove(call.<AppParamEntity>getArgument(0)))
+    org.mockito.Mockito.doAnswer(call -> rows.remove(call.<AppParamRow>getArgument(0)))
         .when(repository).delete(any());
     environment = new MockEnvironment();
     notifications = mock(NotificationService.class);

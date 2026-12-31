@@ -2,8 +2,8 @@ package com.quant.finance.execution.service;
 
 import com.quant.finance.execution.config.ExecutionParam;
 import com.quant.finance.execution.dto.api.AppParamDto;
-import com.quant.finance.execution.entity.AppParamEntity;
-import com.quant.finance.execution.repository.AppParamRepository;
+import com.quant.finance.execution.model.AppParamRow;
+import com.quant.finance.execution.repository.AppParamStore;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.EnumMap;
@@ -34,17 +34,17 @@ public class AppParamService {
 
   public static final String SCOPE = "EXECUTION";
 
-  private final AppParamRepository repository;
+  private final AppParamStore repository;
   private final Environment environment;
   @Lazy
   @Autowired
   private NotificationService notificationService;
-  private volatile Map<ExecutionParam, AppParamEntity> overrides = new EnumMap<>(ExecutionParam.class);
+  private volatile Map<ExecutionParam, AppParamRow> overrides = new EnumMap<>(ExecutionParam.class);
   private final AtomicBoolean unreadableReported = new AtomicBoolean();
   /** Unknown keys and invalid values already warned about, so each is logged once, not every 30 s. */
   private final java.util.Set<String> reported = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-  public AppParamService(AppParamRepository repository, Environment environment) {
+  public AppParamService(AppParamStore repository, Environment environment) {
     this.repository = repository;
     this.environment = environment;
     refresh();
@@ -54,8 +54,8 @@ public class AppParamService {
   @Scheduled(initialDelay = 30_000, fixedDelay = 30_000)
   public void refresh() {
     try {
-      Map<ExecutionParam, AppParamEntity> read = new EnumMap<>(ExecutionParam.class);
-      for (AppParamEntity row : repository.findByScope(SCOPE)) {
+      Map<ExecutionParam, AppParamRow> read = new EnumMap<>(ExecutionParam.class);
+      for (AppParamRow row : repository.findByScope(SCOPE)) {
         ExecutionParam param = ExecutionParam.byKey(row.getParamKey()).orElse(null);
         if (param == null) {
           if (reported.add(row.getParamKey())) {
@@ -82,7 +82,7 @@ public class AppParamService {
     }
   }
 
-  private void logChanges(Map<ExecutionParam, AppParamEntity> before, Map<ExecutionParam, AppParamEntity> after) {
+  private void logChanges(Map<ExecutionParam, AppParamRow> before, Map<ExecutionParam, AppParamRow> after) {
     for (ExecutionParam p : ExecutionParam.values()) {
       String was = before.containsKey(p) ? before.get(p).getParamValue() : null;
       String now = after.containsKey(p) ? after.get(p).getParamValue() : null;
@@ -94,7 +94,7 @@ public class AppParamService {
 
   /** The value in use: the row's, else the default. */
   public String value(ExecutionParam param) {
-    AppParamEntity row = overrides.get(param);
+    AppParamRow row = overrides.get(param);
     return row != null ? param.normalize(row.getParamValue()) : defaultOf(param);
   }
 
@@ -133,8 +133,8 @@ public class AppParamService {
     ExecutionParam param = find(key);
     String normalized = param.normalize(value);
     String was = value(param);
-    AppParamEntity row = repository.findByScopeAndParamKey(SCOPE, param.key()).orElseGet(() -> {
-      AppParamEntity created = new AppParamEntity();
+    AppParamRow row = repository.findByScopeAndParamKey(SCOPE, param.key()).orElseGet(() -> {
+      AppParamRow created = new AppParamRow();
       created.setScope(SCOPE);
       created.setParamKey(param.key());
       created.setDescription(param.description());
@@ -172,7 +172,7 @@ public class AppParamService {
   }
 
   private AppParamDto dto(ExecutionParam param) {
-    AppParamEntity row = overrides.get(param);
+    AppParamRow row = overrides.get(param);
     return new AppParamDto(SCOPE, param.key(), value(param), defaultOf(param), row != null, param.kind().name(),
         param.min(), param.max(), param.description(), row != null ? row.getUpdatedBy() : null,
         row != null ? row.getUpdatedAt() : null);
