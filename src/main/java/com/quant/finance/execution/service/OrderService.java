@@ -404,6 +404,33 @@ public class OrderService {
     return repository.save(order);
   }
 
+  /**
+   * A take-profit sent again by the stop trailer: IB cancels the bracket's take-profit together with the fixed stop
+   * (they share an OCA group), so once the trailing stop works the target goes out again on its own, at the same
+   * price, for the trailing stop's quantity, recorded under the same entry.
+   */
+  @Transactional
+  public OrderEntity buildAndSaveRestoredTakeProfit(OrderEntity original, OrderEntity trail) {
+    OrderEntity order = OrderEntity.builder()
+        .brokerOrderId(IBClient.getNextOrderId())
+        .alert(original.getAlert())
+        .strategy(original.getStrategy())
+        .symbol(original.getSymbol())
+        .contractId(original.getContractId())
+        .action(original.getAction())
+        .quantity(trail.getQuantity())
+        .status(ApiPending)
+        .orderType(OrderType.LMT)
+        .parentOrderId(original.getParentOrderId())
+        .takeProfitPrice(original.getTakeProfitPrice())
+        .traceId(original.getTraceId())
+        .createdBy(StopTrailer.PLACER)
+        .stopMode(original.getStopMode())
+        .takeProfitMode(original.getTakeProfitMode())
+        .build();
+    return repository.save(order);
+  }
+
   /** Working fixed stops planned to turn into trailing stops at a price (see {@link StopTrailer}). */
   @Transactional(readOnly = true)
   public List<OrderEntity> findStopsToTrail() {
