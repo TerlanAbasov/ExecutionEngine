@@ -344,7 +344,11 @@ public class TradeReportService {
         out.append("… and ").append(trades.size() - MAX_LISTED).append(" more\n");
       }
     }
-    List<Position> held = open.stream().filter(p -> p.getQuantity() != null && p.getQuantity() != 0).toList();
+    // stock positions only: the engine trades US stocks (a crypto remainder such as 0.00004158 ETH is left out)
+    List<Position> held = open.stream()
+        .filter(p -> p.getQuantity() != null && p.getQuantity() != 0)
+        .filter(p -> p.getSecurityType() == null || "STK".equals(p.getSecurityType()))
+        .toList();
     if (held.isEmpty()) {
       out.append("No open positions\n");
     } else {
@@ -384,10 +388,10 @@ public class TradeReportService {
     return (value.signum() < 0 ? "−$" : "+$") + format.format(value.abs());
   }
 
-  /** "+4.12%" or "−0.64%". */
+  /** "+4.12%" or "−0.64%"; a small loss stays "−0.00%" (the sign is the value's, before rounding). */
   static String percent(BigDecimal value) {
     BigDecimal rounded = value.setScale(2, RoundingMode.HALF_UP);
-    return (rounded.signum() < 0 ? "−" : "+") + rounded.abs().toPlainString() + "%";
+    return (value.signum() < 0 ? "−" : "+") + rounded.abs().toPlainString() + "%";
   }
 
   /** At most 4 decimals, no trailing zeros: 49.91, 7.765. */

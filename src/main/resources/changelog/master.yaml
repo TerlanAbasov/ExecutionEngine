@@ -23,3 +23,5 @@ databaseChangeLog:
             file: changelog/tables/1.2/20261221-dynamic-stops.yaml
     -   include:
             file: changelog/tables/1.2/20261230-end-of-day-close.yaml
+    -   include:
+            file: changelog/tables/1.3/20270101-execution-precision.yaml

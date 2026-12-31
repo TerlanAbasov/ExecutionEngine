@@ -37,15 +37,15 @@ public class ExecutionEntity {
   private OrderEntity order;
   @Column(unique = true, length = 255)
   private String execId;
-  @Column(precision = 15, scale = 2)
+  @Column(precision = 19, scale = 6)
   private BigDecimal price;
   @Column(nullable = false)
   private Double filledQuantity;
-  @Column(precision = 15, scale = 2)
+  @Column(precision = 19, scale = 6)
   private BigDecimal commission;
-  @Column(precision = 15, scale = 2)
+  @Column(precision = 19, scale = 6)
   private BigDecimal totalAmount;
-  @Column(precision = 15, scale = 2)
+  @Column(precision = 19, scale = 6)
   private BigDecimal realizedPnl;
   @Column(nullable = false, length = 3)
   private String currency;

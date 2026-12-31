@@ -210,6 +210,12 @@ class TradeReportServiceTest {
   void numbersAreWrittenForReading() {
     assertThat(TradeReportService.money(new BigDecimal("-1234.5"))).isEqualTo("−$1,234.50");
     assertThat(TradeReportService.percent(new BigDecimal("-0.6449"))).isEqualTo("−0.64%");
+    assertThat(TradeReportService.percent(new BigDecimal("-0.0021"))).isEqualTo("−0.00%");
+    assertThat(TradeReportService.percent(new BigDecimal("0.0021"))).isEqualTo("+0.00%");
+    assertThat(TradeReportService.dayMessage(WEDNESDAY, List.<ClosedTrade>of(), List.of(
+        Position.builder().symbol("ETH").quantity(0.00004158).securityType("CRYPTO").unrealizedPnl(-0.02).build(),
+        Position.builder().symbol("SNDK").quantity(-118d).securityType("STK").build()), null))
+        .endsWith("Still open: SNDK short 118");
     assertThat(TradeReportService.price(new BigDecimal("7.765003"))).isEqualTo("7.765");
     assertThat(TradeReportService.held(Duration.ofSeconds(40))).isEqualTo("40s");
     assertThat(TradeReportService.held(Duration.ofMinutes(60 * 27 + 12))).isEqualTo("1d 3h 12m");
