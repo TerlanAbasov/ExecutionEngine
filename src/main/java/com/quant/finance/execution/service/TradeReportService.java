@@ -62,6 +62,8 @@ public class TradeReportService {
   private static final int MAX_LISTED = 15;
   private static final DateTimeFormatter DAY =
       DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH);
+  private static final DateTimeFormatter TIME =
+      DateTimeFormatter.ofPattern("HH:mm 'ET'", Locale.ENGLISH).withZone(TradingHours.NEW_YORK);
 
   private final ExecutionRepository executions;
   private final OrderRepository orders;
@@ -232,6 +234,62 @@ public class TradeReportService {
     notifications.notify(message);
   }
 
+  // ---- on request (the bot's /day) ---------------------------------------------------------------------------
+
+  /**
+   * While a regular session is open: that trading day so far (fills since midnight New York, pre-market included).
+   * Otherwise (after the close, before the open, weekends, holidays): the last trading day in full.
+   */
+  public String summaryNow() {
+    Instant now = marketHours.now();
+    Optional<TradingHours> hours = marketHours.hoursIfKnown(EndOfDayCloseService.REFERENCE, Duration.ofSeconds(5));
+    Optional<TradingHours.Session> open = hours.flatMap(h -> h.currentOrNextRegular(now))
+        .filter(session -> session.contains(now));
+    if (open.isPresent()) {
+      LocalDate day = open.get().start().atZone(TradingHours.NEW_YORK).toLocalDate();
+      String header = "📊 Day so far · " + DAY.format(day) + " · " + TIME.format(now) + " (market open until "
+          + TIME.format(open.get().end()) + ")";
+      return dayMessage(header, tradesClosedOn(day), positions.getAll(), netLiquidation());
+    }
+    LocalDate day = hours.flatMap(h -> h.lastEndedRegular(now))
+        .map(session -> session.start().atZone(TradingHours.NEW_YORK).toLocalDate())
+        .orElseGet(() -> lastDayWithTrades(now));
+    return dayMessage("📈 Day report · " + DAY.format(day) + " (full day)", tradesClosedOn(day), positions.getAll(),
+        netLiquidation());
+  }
+
+  /**
+   * When IB's calendar doesn't list the last session (it starts at today): the latest New York day before today on
+   * which a trade closed, or else the last weekday before today.
+   */
+  private LocalDate lastDayWithTrades(Instant now) {
+    LocalDate today = now.atZone(TradingHours.NEW_YORK).toLocalDate();
+    LocalDateTime since = local(today.minusDays(10).atStartOfDay(TradingHours.NEW_YORK).toInstant());
+    LocalDate latest = null;
+    for (String symbol : executions.symbolsFilledSince(since)) {
+      Position held = positions.getPositionBySymbol(symbol);
+      double position = held == null || held.getQuantity() == null ? 0 : held.getQuantity();
+      for (ClosedTrade trade : TradeLedger.closedTrades(fillsOf(symbol), position)) {
+        LocalDate closed = nyDate(trade.closedAt());
+        if (closed.isBefore(today) && (latest == null || closed.isAfter(latest))) {
+          latest = closed;
+        }
+      }
+    }
+    if (latest != null) {
+      return latest;
+    }
+    LocalDate day = today.minusDays(1);
+    while (day.getDayOfWeek().getValue() > 5) {
+      day = day.minusDays(1);
+    }
+    return day;
+  }
+
+  private LocalDate nyDate(LocalDateTime serverTime) {
+    return serverTime.atZone(serverZone).withZoneSameInstant(TradingHours.NEW_YORK).toLocalDate();
+  }
+
   /** The trades closed on New York day {@code day}, by close time. */
   List<ClosedTrade> tradesClosedOn(LocalDate day) {
     LocalDateTime dayStart = local(day.atStartOfDay(TradingHours.NEW_YORK).toInstant());
@@ -241,8 +299,7 @@ public class TradeReportService {
       double now = held == null || held.getQuantity() == null ? 0 : held.getQuantity();
       TradeLedger.closedTrades(fillsOf(symbol), now).stream()
           .filter(t -> !t.closedAt().isBefore(dayStart))
-          .filter(t -> t.closedAt().atZone(serverZone).withZoneSameInstant(TradingHours.NEW_YORK).toLocalDate()
-              .equals(day))
+          .filter(t -> nyDate(t.closedAt()).equals(day))
           .forEach(trades::add);
     }
     trades.sort(Comparator.comparing(ClosedTrade::closedAt));
@@ -259,10 +316,14 @@ public class TradeReportService {
   }
 
   static String dayMessage(LocalDate day, List<ClosedTrade> trades, List<Position> open, BigDecimal netLiquidation) {
-    StringBuilder out = new StringBuilder("📈 Day report · ").append(DAY.format(day)).append('\n');
+    return dayMessage("📈 Day report · " + DAY.format(day), trades, open, netLiquidation);
+  }
+
+  static String dayMessage(String header, List<ClosedTrade> trades, List<Position> open, BigDecimal netLiquidation) {
+    StringBuilder out = new StringBuilder(header).append('\n');
     BigDecimal total = trades.stream().map(ClosedTrade::net).reduce(BigDecimal.ZERO, BigDecimal::add);
     if (trades.isEmpty()) {
-      out.append("No trades closed today\n");
+      out.append("No trades closed\n");
     } else {
       long wins = trades.stream().filter(ClosedTrade::win).count();
       BigDecimal commission = trades.stream().map(ClosedTrade::commission).reduce(BigDecimal.ZERO, BigDecimal::add);

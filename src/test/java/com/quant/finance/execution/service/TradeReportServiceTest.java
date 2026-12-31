@@ -176,6 +176,37 @@ class TradeReportServiceTest {
   }
 
   @Test
+  void onRequestWhileTheMarketIsOpenItIsTheDaySoFar() {
+    fill(order(1, Types.Action.SELL), "52.06", "1.05", baku(WEDNESDAY, 10, 0));
+    fill(order(2, Types.Action.BUY), "49.91", "1.05", baku(WEDNESDAY, 11, 30));
+    when(positions.getAll()).thenReturn(List.of());
+    when(marketHours.now()).thenReturn(ny(WEDNESDAY, 11, 42));
+
+    assertThat(service.summaryNow()).startsWith("""
+        📊 Day so far · Wed 30 Dec 2026 · 11:42 ET (market open until 16:00 ET)
+        Closed trades: 1 (1 win, 0 losses) · P&L +$417.15""");
+  }
+
+  @Test
+  void onRequestAfterTheCloseOrBeforeTheOpenItIsTheLastTradingDayInFull() {
+    fill(order(1, Types.Action.SELL), "52.06", "1.05", baku(WEDNESDAY, 10, 0));
+    fill(order(2, Types.Action.BUY), "49.91", "1.05", baku(WEDNESDAY, 11, 30));
+    when(positions.getAll()).thenReturn(List.of());
+
+    when(marketHours.now()).thenReturn(ny(WEDNESDAY, 18, 0));
+    assertThat(service.summaryNow()).startsWith("📈 Day report · Wed 30 Dec 2026 (full day)\nClosed trades: 1");
+
+    // New Year's Day (closed): Thursday's half day is the last one
+    when(marketHours.now()).thenReturn(ny(WEDNESDAY.plusDays(2), 10, 0));
+    assertThat(service.summaryNow()).startsWith("📈 Day report · Thu 31 Dec 2026 (full day)\nNo trades closed");
+
+    // IB's calendar starts at today: the last day a trade closed
+    when(marketHours.hoursIfKnown(eq("SPY"), any())).thenReturn(Optional.empty());
+    when(marketHours.now()).thenReturn(ny(WEDNESDAY.plusDays(1), 8, 0));
+    assertThat(service.summaryNow()).startsWith("📈 Day report · Wed 30 Dec 2026 (full day)");
+  }
+
+  @Test
   void numbersAreWrittenForReading() {
     assertThat(TradeReportService.money(new BigDecimal("-1234.5"))).isEqualTo("−$1,234.50");
     assertThat(TradeReportService.percent(new BigDecimal("-0.6449"))).isEqualTo("−0.64%");
@@ -183,6 +214,6 @@ class TradeReportServiceTest {
     assertThat(TradeReportService.held(Duration.ofSeconds(40))).isEqualTo("40s");
     assertThat(TradeReportService.held(Duration.ofMinutes(60 * 27 + 12))).isEqualTo("1d 3h 12m");
     assertThat(TradeReportService.dayMessage(WEDNESDAY, List.<ClosedTrade>of(), List.of(), null))
-        .isEqualTo("📈 Day report · Wed 30 Dec 2026\nNo trades closed today\nNo open positions");
+        .isEqualTo("📈 Day report · Wed 30 Dec 2026\nNo trades closed\nNo open positions");
   }
 }

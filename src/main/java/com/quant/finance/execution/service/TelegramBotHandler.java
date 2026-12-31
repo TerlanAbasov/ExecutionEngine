@@ -94,6 +94,11 @@ public class TelegramBotHandler
         liveStreamsMenu.show(chatId);
         return;
       }
+      if (isCommand(text, "/day")) {
+        log.info("AUDIT user={} /day", user);
+        telegramMenu.show(chatId, telegramMenu.daySummary());
+        return;
+      }
       if (isCommand(text, "/menu")) {
         log.info("AUDIT user={} /menu", user);
         telegramMenu.show(chatId);
@@ -126,6 +131,7 @@ public class TelegramBotHandler
   static String helpText() {
     return "<b>Commands</b>\n"
         + "/menu all actions as buttons (💹 Trade opens and closes positions)\n"
+        + "/day today's results so far (after the close: the whole last trading day)\n"
         + "/positions · /pnl · /openorders · /streams · /control\n\n"
         + TelegramTradeFlow.USAGE;
   }

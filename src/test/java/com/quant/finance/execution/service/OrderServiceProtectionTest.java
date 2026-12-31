@@ -103,6 +103,25 @@ class OrderServiceProtectionTest {
   }
 
   @Test
+  void aFilledEntryOrExitGetsOneLineAndOnePositionRequestThoughIbRepeatsFilled() {
+    PositionService positionService = mock(PositionService.class);
+    service = new OrderService(repository, notifications, positionService, mock(Tracer.class),
+        mock(ApplicationEventPublisher.class));
+    ReflectionTestUtils.setField(service, "ibClient", ib);
+    ReflectionTestUtils.setField(service, "cryptoTradeExecutor", mock(CryptoTradeExecutor.class));
+    OrderEntity exit = order(300, null, OrderType.MKT, OrderStatus.Submitted);
+    when(repository.findByBrokerOrderId(300)).thenReturn(Optional.of(exit));
+
+    for (int i = 0; i < 3; i++) {
+      service.orderStatus(300, "Filled", Decimal.get(10), Decimal.ZERO, 7.71, 0, 0, 0, 0, "", 0);
+    }
+
+    verify(notifications, times(1)).notify(org.mockito.ArgumentMatchers.anyString());
+    verify(notifications).notify("📤 Exit filled: SELL 10 AAPL at 7.71, order 300");
+    verify(positionService, times(1)).syncronizePositions();
+  }
+
+  @Test
   void theReportedTrailingStopIsSavedOnlyWhenItMoves() {
     OrderEntity stop = order(102, 99, OrderType.TRAIL, OrderStatus.PreSubmitted);
     when(repository.findByBrokerOrderId(102)).thenReturn(Optional.of(stop));

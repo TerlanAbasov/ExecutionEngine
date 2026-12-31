@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.ParseMode;
@@ -51,6 +52,8 @@ public class TelegramMenu {
   static final String PICK = PREFIX + "pick:";
   static final String RUN_ID = PREFIX + "runid:";
   static final String HELP = PREFIX + "help:";
+  /** The day summary (TradeReportService.summaryNow), as /day does. */
+  static final String DAY = PREFIX + "day";
   static final Duration CONFIRM_TTL = Duration.ofMinutes(2);
   static final int MAX_PICK = 20;
   private static final String NONE = "-";
@@ -142,6 +145,9 @@ public class TelegramMenu {
   private final OrderService orderService;
   private final PositionService positionService;
   private final Clock clock;
+  @Lazy
+  @Autowired
+  private TradeReportService tradeReports;
 
   @Autowired
   public TelegramMenu(TelegramClient telegramClient, CommandDispatcher commandDispatcher, OrderService orderService,
@@ -193,6 +199,8 @@ public class TelegramMenu {
     String popup = null;
     if (HOME.equals(data)) {
       screen.show(homeText(), homeButtons());
+    } else if (DAY.equals(data)) {
+      screen.show(daySummary(), rows(List.of(button("🔄 Refresh", DAY), button("🏠 Main menu", HOME))));
     } else if (data.startsWith(CAT)) {
       Category.of(data.substring(CAT.length())).ifPresent(c -> screen.show(categoryText(c), categoryButtons(c)));
     } else if (data.startsWith(RUN)) {
@@ -392,6 +400,19 @@ public class TelegramMenu {
         + "positions; /help lists the typed commands. Send /menu to open this again.";
   }
 
+  /** The day summary as HTML, or why it isn't available. */
+  String daySummary() {
+    if (tradeReports == null) {
+      return "Day summary is not available.";
+    }
+    try {
+      return esc(tradeReports.summaryNow());
+    } catch (RuntimeException e) {
+      log.error("Day summary failed", e);
+      return "⚠️ Day summary failed: " + esc(String.valueOf(e.getMessage()));
+    }
+  }
+
   static String homeText() {
     return "🧭 <b>ExecutionEngine</b>\nPick a section. /help lists the typed commands.";
   }
@@ -403,7 +424,7 @@ public class TelegramMenu {
             button(Category.ORDERS.label, CAT + Category.ORDERS.name())),
         List.of(button(Category.ACCOUNT.label, CAT + Category.ACCOUNT.name()),
             button("⚙️ Engine", EngineControlMenu.MENU)),
-        List.of(button("📡 Live streams", LiveStreamsMenu.LIST))));
+        List.of(button("📈 Day summary", DAY), button("📡 Live streams", LiveStreamsMenu.LIST))));
   }
 
   static String categoryText(Category category) {
