@@ -127,6 +127,6 @@ class AppParamServiceTest {
     service.refresh();
 
     assertThat(service.duration(ExecutionParam.POSITIONS_SYNC_INTERVAL)).isEqualTo(Duration.ofMinutes(2));
-    assertThat(Optional.of(service.list())).hasValueSatisfying(l -> assertThat(l).hasSize(14));
+    assertThat(Optional.of(service.list())).hasValueSatisfying(l -> assertThat(l).hasSize(ExecutionParam.values().length));
   }
 }

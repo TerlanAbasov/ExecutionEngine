@@ -64,9 +64,6 @@ public class ExecutionService {
         DoubleMaxString(report.yield()),
         report.yieldRedemptionDate());
 
-    notificationService.notify(String.format("ExecutionId=%s, realizedPNL=%s", report.execId(),
-        DoubleMaxString(report.realizedPNL())));
-
     ExecutionEntity executionEntity =
         executionRepository.findByExecId(String.valueOf(report.execId()))
             .orElseGet(() -> {

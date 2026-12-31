@@ -54,7 +54,11 @@ public enum ExecutionParam {
       "ExecutionEngine's Telegram notifications on or off"),
   TELEGRAM_CHAT_ID("telegram.chatId", Kind.CHAT_ID, "", null, null,
       "application.client.telegram.chatId", null,
-      "The Telegram chat notifications go to, and the only one the bot takes commands from");
+      "The Telegram chat notifications go to, and the only one the bot takes commands from"),
+  TELEGRAM_TRADE_REPORTS("telegram.tradeReports", Kind.BOOL, "true", null, null, null, null,
+      "Telegram report of each closed trade (P&L, %, prices, reason) and the day report after the close"),
+  DAILY_REPORT_AFTER_CLOSE("dailyReport.afterClose", Kind.DURATION, "10m", "0s", "3h", null, null,
+      "How long after the regular close the day report is sent (trading days only)");
 
   /** How a value is written and checked. */
   public enum Kind { DURATION, BOOL, CHAT_ID }

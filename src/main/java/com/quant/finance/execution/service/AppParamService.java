@@ -112,7 +112,7 @@ public class AppParamService {
 
   /** Without a row: the old application property when it is set (and valid), else the built-in default. */
   String defaultOf(ExecutionParam param) {
-    String legacy = environment.getProperty(param.legacyProperty());
+    String legacy = param.legacyProperty() == null ? null : environment.getProperty(param.legacyProperty());
     if (legacy != null && !legacy.isBlank()) {
       try {
         return param.normalize(param.fromLegacy(legacy));
