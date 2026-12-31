@@ -52,6 +52,11 @@ public record TradingHours(ZoneId zone, List<Session> regular, List<Session> ext
     return regular.stream().filter(s -> s.end().isAfter(time)).min(Comparator.comparing(Session::start));
   }
 
+  /** The latest regular session that has ended by {@code time} (today's, after the close), if IB listed it. */
+  public Optional<Session> lastEndedRegular(Instant time) {
+    return regular.stream().filter(s -> !s.end().isAfter(time)).max(Comparator.comparing(Session::end));
+  }
+
   static ZoneId zone(String id) {
     if (id == null || id.isBlank()) {
       return NEW_YORK;
