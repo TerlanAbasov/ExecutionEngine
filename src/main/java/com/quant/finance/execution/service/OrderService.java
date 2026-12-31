@@ -27,6 +27,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.Locale;
 import java.util.Optional;
 import org.springframework.context.ApplicationEventPublisher;
 import lombok.RequiredArgsConstructor;
@@ -613,14 +614,13 @@ public class OrderService {
         status, filled.longValue(), remaining.longValue(), avgFillPrice);
 
     try {
-      if (status.equals(OrderStatus.Filled.name())) {
-        positionService.syncronizePositions();
-        notificationService.notify(message);
-        //todo Place TP and SL orders for crypto. Cancel opposite on execution
-      }
-
       Optional<OrderEntity> order = repository.findByBrokerOrderId(orderId);
       log.info("{} · {}", message, order.map(OrderService::describe).orElse("unknown order"));
+      // IB repeats Filled several times: ask for the positions once per order (each request clears and refills them)
+      if (status.equals(OrderStatus.Filled.name())
+          && order.map(o -> o.getStatus() != OrderStatus.Filled).orElse(true)) {
+        positionService.syncronizePositions();
+      }
 
       if (order.isPresent()) {
         OrderEntity orderEntity = order.get();
@@ -631,8 +631,9 @@ public class OrderService {
         orderEntity.setStatus(OrderStatus.get(status));
         setDateTimes(orderEntity, status);
         repository.save(orderEntity);
-        if (!wasFilled && orderEntity.getStatus() == OrderStatus.Filled && orderEntity.getParentOrderId() != null) {
-          notificationService.notify(protectiveFillMessage(orderEntity, avgFillPrice));
+        if (!wasFilled && orderEntity.getStatus() == OrderStatus.Filled) {
+          notificationService.notify(orderEntity.getParentOrderId() != null
+              ? protectiveFillMessage(orderEntity, avgFillPrice) : fillMessage(orderEntity, avgFillPrice));
         }
         eventPublisher.publishEvent(new OrderUpdatedEvent(orderEntity.getId(), orderEntity.getBrokerOrderId(),
             orderEntity.getSymbol(), orderEntity.getStatus().name()));
@@ -675,6 +676,16 @@ public class OrderService {
     return strategy != null && org.hibernate.Hibernate.isInitialized(strategy)
         ? Optional.ofNullable(strategy.getName())
         : Optional.empty();
+  }
+
+  /** "📥 Entry filled: SELL 118 SNDK at 83.63 (kalman_trend), order 1011363727": one line per filled entry or exit. */
+  static String fillMessage(OrderEntity order, double avgFillPrice) {
+    boolean entry = order.getStopMode() != null;
+    return String.format(Locale.ROOT, "%s filled: %s %s %s at %s%s, order %d", entry ? "📥 Entry" : "📤 Exit",
+        order.getAction(), order.getQuantity() == null ? "?" : String.valueOf(order.getQuantity().longValue()),
+        order.getSymbol(), BigDecimal.valueOf(avgFillPrice).setScale(4, java.math.RoundingMode.HALF_UP)
+            .stripTrailingZeros().toPlainString(),
+        strategyName(order).map(name -> " (" + name + ")").orElse(""), order.getBrokerOrderId());
   }
 
   /** "🛑 Stop filled ..." or "🎯 Take profit filled ..." for a protective child that filled. */

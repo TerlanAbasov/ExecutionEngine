@@ -91,6 +91,7 @@ public class EngineControlMenu {
     Map<String, String> commands = new LinkedHashMap<>();
     commands.put("start", "What this bot does, with the menu");
     commands.put("menu", "All commands as buttons");
+    commands.put("day", "Results today so far; after the close, the whole last trading day");
     commands.put("control", "Deploy, restart, stop or start the engine with buttons");
     commands.put("streams", "Live bar streams for DecisionEngine, with restart buttons");
     return commands;
