@@ -1,7 +1,6 @@
 package com.quant.finance.execution.error;
 
 import com.quant.finance.execution.client.IBClient;
-import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.entity.OrderEntity;
 import com.quant.finance.execution.marketdata.IbMarketDataService;
 import com.quant.finance.execution.service.NotificationService;
@@ -28,7 +27,7 @@ public class IBErrorHandler {
   private IBClient ibClient;
   private final OrderService orderService;
   private final NotificationService notificationService;
-  private final ApplicationProperties properties;
+  private final com.quant.finance.execution.service.AppParamService params;
   private final IbMarketDataService marketDataService;
   private final ProtectionGuard protectionGuard;
 
@@ -156,8 +155,8 @@ public class IBErrorHandler {
   }
 
   private long maxReconnectDelay() {
-    Long configured = properties.getParams().getReconnectTriggerDelay();
-    return configured != null && configured > 0 ? configured : DEFAULT_MAX_RECONNECT_DELAY_MS;
+    long configured = params.duration(com.quant.finance.execution.config.ExecutionParam.IB_RECONNECT_AFTER).toMillis();
+    return configured > 0 ? configured : DEFAULT_MAX_RECONNECT_DELAY_MS;
   }
 
   /** Doubles the wait after a failed attempt, up to {@code max}. */
@@ -169,7 +168,7 @@ public class IBErrorHandler {
     long now = System.currentTimeMillis();
     long last = lastNotificationTime.get();
 
-    if (now - last > properties.getParams().getIbNotificationCooldown()) {
+    if (now - last > params.duration(com.quant.finance.execution.config.ExecutionParam.IB_ERROR_NOTIFY_COOLDOWN).toMillis()) {
       if (lastNotificationTime.compareAndSet(last, now)) {
         notificationService.notify(message);
       }

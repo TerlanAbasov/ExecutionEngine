@@ -1,7 +1,6 @@
 package com.quant.finance.execution.service;
 
 import com.quant.finance.execution.command.CommandDispatcher;
-import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.dto.CommandResult;
 import com.quant.finance.execution.dto.TradeCommandDto;
 import com.quant.finance.execution.enums.BotCommand;
@@ -56,7 +55,7 @@ public class EngineControlMenu {
 
   private final TelegramClient telegramClient;
   private final CommandDispatcher commandDispatcher;
-  private final ApplicationProperties properties;
+  private final AppParamService params;
   private final Clock clock = Clock.systemUTC();
 
   enum Action {
@@ -106,7 +105,7 @@ public class EngineControlMenu {
    */
   @EventListener(ApplicationReadyEvent.class)
   public void registerCommand() {
-    if (!properties.getClient().getTelegram().isEnabled()) {
+    if (!params.bool(com.quant.finance.execution.config.ExecutionParam.TELEGRAM_ENABLED)) {
       return;
     }
     try {

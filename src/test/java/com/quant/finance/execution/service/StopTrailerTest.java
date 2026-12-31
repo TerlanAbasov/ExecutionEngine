@@ -17,7 +17,9 @@ import com.ib.client.Types;
 import com.quant.finance.execution.client.IBClient;
 import com.quant.finance.execution.entity.OrderEntity;
 import com.quant.finance.execution.marketdata.LiveBarFeed;
+import com.quant.finance.execution.model.Position;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +35,7 @@ class StopTrailerTest {
   private LiveBarFeed feed;
   private NotificationService notifications;
   private IBClient ib;
+  private PositionService positions;
   private StopTrailer trailer;
   private final List<OrderEntity> table = new ArrayList<>();
 
@@ -49,7 +52,8 @@ class StopTrailerTest {
     notifications = mock(NotificationService.class);
     ib = mock(IBClient.class);
     when(ib.isConnected()).thenReturn(true);
-    trailer = new StopTrailer(orders, feed, notifications);
+    positions = mock(PositionService.class);
+    trailer = new StopTrailer(orders, feed, notifications, positions);
     ReflectionTestUtils.setField(trailer, "ibClient", ib);
     table.add(stop);
     when(orders.findStopsToTrail()).thenReturn(List.of(stop));
@@ -153,5 +157,85 @@ class StopTrailerTest {
 
     verify(orders, never()).findStopsToTrail();
     verify(notifications, never()).notify(anyString());
+  }
+
+  /**
+   * The trail took over: trailing stop 200 works, IB cancelled fixed stop 102 and take-profit 101 (SELL 186 at 110)
+   * together, {@code tpCancelledAfter} after the stop.
+   */
+  private OrderEntity trailTookOver(java.time.Duration tpCancelledAfter, double held) {
+    LocalDateTime stopGone = LocalDateTime.of(2026, 12, 31, 19, 41, 30);
+    stop.setStatus(OrderStatus.Cancelled);
+    stop.setUpdatedAt(stopGone);
+    OrderEntity takeProfit = OrderEntity.builder().brokerOrderId(101).parentOrderId(100).symbol("TQQQ")
+        .action(Types.Action.SELL).orderType(OrderType.LMT).quantity(186d).status(OrderStatus.Cancelled)
+        .takeProfitPrice(new BigDecimal("110")).updatedAt(stopGone.plus(tpCancelledAfter)).build();
+    OrderEntity trail = OrderEntity.builder().brokerOrderId(200).parentOrderId(100).symbol("TQQQ")
+        .action(Types.Action.SELL).orderType(OrderType.TRAIL).quantity(186d).status(OrderStatus.PreSubmitted)
+        .createdBy(StopTrailer.PLACER).build();
+    table.add(takeProfit);
+    table.add(trail);
+    when(orders.findStopsToTrail()).thenReturn(List.of());
+    when(orders.findCancellableOrders()).thenReturn(List.of(trail));
+    when(positions.getPositionBySymbol("TQQQ"))
+        .thenReturn(Position.builder().symbol("TQQQ").quantity(held).build());
+    when(orders.buildAndSaveRestoredTakeProfit(any(), any())).thenAnswer(call -> {
+      OrderEntity original = call.getArgument(0);
+      OrderEntity restored = OrderEntity.builder().brokerOrderId(300).parentOrderId(100).symbol("TQQQ")
+          .action(original.getAction()).orderType(OrderType.LMT).quantity(186d).status(OrderStatus.ApiPending)
+          .takeProfitPrice(original.getTakeProfitPrice()).createdBy(StopTrailer.PLACER).build();
+      table.add(restored);
+      return restored;
+    });
+    return takeProfit;
+  }
+
+  @Test
+  void theTakeProfitIbCancelledWithTheFixedStopIsSentAgainOnce() {
+    OrderEntity takeProfit = trailTookOver(java.time.Duration.ZERO, 186);
+
+    trailer.run();
+    trailer.run();
+
+    ArgumentCaptor<Order> sent = ArgumentCaptor.forClass(Order.class);
+    verify(ib, times(1)).placeOrder(any(Contract.class), sent.capture());
+    Order target = sent.getValue();
+    assertThat(target.orderType()).isEqualTo(OrderType.LMT);
+    assertThat(target.action()).isEqualTo(Types.Action.SELL);
+    assertThat(target.lmtPrice()).isEqualTo(110.0);
+    assertThat(target.totalQuantity().longValue()).isEqualTo(186);
+    assertThat(target.tif()).isEqualTo(Types.TimeInForce.GTC);
+    assertThat(target.parentId()).isZero();
+    assertThat(target.ocaGroup()).isNullOrEmpty();
+    verify(orders).buildAndSaveRestoredTakeProfit(takeProfit, table.get(2));
+    verify(notifications).notify(org.mockito.ArgumentMatchers.contains("take-profit 300 re-sent at 110"));
+  }
+
+  @Test
+  void aTakeProfitCancelledLaterByAnExitIsNotSentAgain() {
+    trailTookOver(java.time.Duration.ofHours(2), 186);
+
+    trailer.run();
+
+    verify(ib, never()).placeOrder(any(), any());
+  }
+
+  @Test
+  void noTakeProfitIsSentOnceThePositionIsGone() {
+    trailTookOver(java.time.Duration.ZERO, 0);
+
+    trailer.run();
+
+    verify(ib, never()).placeOrder(any(), any());
+  }
+
+  @Test
+  void aTakeProfitStillWorkingIsLeftAlone() {
+    OrderEntity takeProfit = trailTookOver(java.time.Duration.ZERO, 186);
+    takeProfit.setStatus(OrderStatus.Submitted);
+
+    trailer.run();
+
+    verify(ib, never()).placeOrder(any(), any());
   }
 }

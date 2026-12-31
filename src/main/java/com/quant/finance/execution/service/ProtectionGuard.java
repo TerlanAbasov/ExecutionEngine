@@ -102,7 +102,7 @@ public class ProtectionGuard {
   public synchronized void onProtectiveRejected(OrderEntity child, String reason) {
     log.warn("Protection guard: protective {} {} order {} of entry {} for {} rejected: {}", child.getAction(),
         child.getOrderType(), child.getBrokerOrderId(), child.getParentOrderId(), child.getSymbol(), reason);
-    if (StopTrailer.PLACER.equals(child.getCreatedBy())) {
+    if (StopTrailer.PLACER.equals(child.getCreatedBy()) && child.getOrderType() == OrderType.TRAIL) {
       // the fixed stop it was to replace is still working: the position keeps that one
       log.warn("Protection guard: trailing stop {} for {} rejected; the fixed stop stays in place",
           child.getBrokerOrderId(), child.getSymbol());

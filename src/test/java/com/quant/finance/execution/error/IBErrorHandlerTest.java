@@ -1,5 +1,8 @@
 package com.quant.finance.execution.error;
 
+import java.util.Map;
+import com.quant.finance.execution.service.TestParams;
+import com.quant.finance.execution.config.ExecutionParam;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -11,7 +14,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.marketdata.IbMarketDataService;
 import com.quant.finance.execution.service.NotificationService;
 import com.quant.finance.execution.service.OrderService;
@@ -34,9 +36,9 @@ class IBErrorHandlerTest {
     notifications = mock(NotificationService.class);
     marketData = mock(IbMarketDataService.class);
     guard = mock(ProtectionGuard.class);
-    ApplicationProperties properties = new ApplicationProperties();
-    properties.getParams().setIbNotificationCooldown(0L);
-    handler = new IBErrorHandler(orders, notifications, properties, marketData, guard);
+    handler = new IBErrorHandler(orders, notifications,
+        TestParams.with(Map.of(ExecutionParam.IB_ERROR_NOTIFY_COOLDOWN, "0s")),
+        marketData, guard);
   }
 
   @Test
@@ -87,9 +89,10 @@ class IBErrorHandlerTest {
 
   @Test
   void aRejectedProtectiveOrderRaisesTheAlarmEvenRightAfterAnotherNotice() {
-    ApplicationProperties properties = new ApplicationProperties();
-    properties.getParams().setIbNotificationCooldown(3_600_000L); // throttled: only the first plain notice goes out
-    handler = new IBErrorHandler(orders, notifications, properties, marketData, guard);
+    // throttled: only the first plain notice goes out
+    handler = new IBErrorHandler(orders, notifications,
+        TestParams.with(Map.of(ExecutionParam.IB_ERROR_NOTIFY_COOLDOWN, "1h")),
+        marketData, guard);
     when(marketData.onError(anyInt(), anyInt(), anyString())).thenReturn(false);
     when(orders.findByBrokerOrderId(17)).thenReturn(Optional.empty());
     when(orders.findByBrokerOrderId(102)).thenReturn(Optional.of(protectiveStop()));

@@ -1,6 +1,5 @@
 package com.quant.finance.execution.service;
 
-import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.dto.TVAlertDto;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
@@ -18,11 +17,11 @@ import tools.jackson.databind.ObjectMapper;
 public class NotificationService {
   private final TelegramClient telegramClient;
   private final ObjectMapper objectMapper = new ObjectMapper();
-  private final ApplicationProperties properties;
+  private final AppParamService params;
 
   public void notify(TVAlertDto alert) {
     try {
-      if (properties.getClient().getTelegram().isEnabled()) {
+      if (params.bool(com.quant.finance.execution.config.ExecutionParam.TELEGRAM_ENABLED)) {
         String message = convertToJson(alert);
         logMessage(message);
 
@@ -53,7 +52,7 @@ public class NotificationService {
 
   private void sendSafely(String text, String parseMode) {
     try {
-      if (properties.getClient().getTelegram().isEnabled()) {
+      if (params.bool(com.quant.finance.execution.config.ExecutionParam.TELEGRAM_ENABLED)) {
         logMessage(text);
         send(text, parseMode);
       }
@@ -64,7 +63,7 @@ public class NotificationService {
 
   private void send(String text, String parseMode) throws TelegramApiException {
     telegramClient.execute(SendMessage.builder()
-        .chatId(properties.getClient().getTelegram().getChatId())
+        .chatId(params.string(com.quant.finance.execution.config.ExecutionParam.TELEGRAM_CHAT_ID))
         .text(text)
         .parseMode(parseMode)
         .build());

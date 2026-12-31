@@ -41,13 +41,10 @@ application:
             url: 'https://api.telegram.org'
             token: '${TELEGRAM_BOT_TOKEN:}'
             chatId: '1014578999'
-            botUsername: TradingViewAletsBot
             enabled: false
         gateway:
             host: 127.0.0.1
             port: 7497
             id: 1
-    contract:
-        count: 100
     account:
         id: DU8704817

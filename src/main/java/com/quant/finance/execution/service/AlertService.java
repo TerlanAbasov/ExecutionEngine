@@ -1,7 +1,6 @@
 package com.quant.finance.execution.service;
 
 import com.ib.client.Types;
-import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.dto.TVAlertDto;
 import com.quant.finance.execution.entity.AlertEntity;
 import com.quant.finance.execution.enums.AlertState;
@@ -20,20 +19,20 @@ public class AlertService {
   private final AlertMapper alertMapper;
   private final StrategyService strategyService;
   private final NotificationService notificationService;
-  private final ApplicationProperties properties;
+  private final AppParamService params;
   private final AlertRouter alertRouter;
 
   public AlertService(AlertRepository repository,
                       AlertMapper alertMapper,
                       NotificationService notificationService,
                       @Lazy StrategyService strategyService,
-                      ApplicationProperties properties,
+                      AppParamService params,
                       AlertRouter alertRouter) {
     this.repository = repository;
     this.alertMapper = alertMapper;
     this.notificationService = notificationService;
     this.strategyService = strategyService;
-    this.properties = properties;
+    this.params = params;
     this.alertRouter = alertRouter;
   }
 
@@ -77,7 +76,7 @@ public class AlertService {
       try {
         AlertEntity peerAlert = alert.duplicateForPeerTickerProcessing();
         strategyService.executeStrategy(peerAlert);
-        Thread.sleep(properties.getParams().getPairTickerThreadSleep());
+        Thread.sleep(params.duration(com.quant.finance.execution.config.ExecutionParam.ALERTS_PAIR_LEG_PAUSE).toMillis());
         strategyService.executeStrategy(alert);
       } catch (Exception e) {
         log.error(e.getMessage(), e);
@@ -88,7 +87,7 @@ public class AlertService {
     } else {
       try {
         strategyService.executeStrategy(alert);
-        Thread.sleep(properties.getParams().getPairTickerThreadSleep());
+        Thread.sleep(params.duration(com.quant.finance.execution.config.ExecutionParam.ALERTS_PAIR_LEG_PAUSE).toMillis());
         AlertEntity peerAlert = alert.duplicateForPeerTickerProcessing();
         strategyService.executeStrategy(peerAlert);
       } catch (Exception e) {

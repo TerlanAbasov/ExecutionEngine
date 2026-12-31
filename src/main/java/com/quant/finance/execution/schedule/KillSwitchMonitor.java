@@ -21,7 +21,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
@@ -49,7 +48,7 @@ public class KillSwitchMonitor {
   private final PositionService positionService;
   private final KillSwitchService killSwitchService;
 
-  @Scheduled(fixedDelayString = "${application.params.killSwitchCheckDelay:30000}")
+  /** Run by {@link com.quant.finance.execution.config.ParamSchedulingConfig}. */
   public void checkLimits() {
     try (MDC.MDCCloseable ignored = MDC.putCloseable(UserLoggingFilter.MDC_KEY, SYSTEM_USER)) {
       for (KillSwitchEntity killSwitch : killSwitchRepository.findAll()) {

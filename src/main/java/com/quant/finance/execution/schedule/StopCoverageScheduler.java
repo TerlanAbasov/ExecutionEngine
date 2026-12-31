@@ -2,7 +2,6 @@ package com.quant.finance.execution.schedule;
 
 import com.quant.finance.execution.service.OpenOrderReconciler;
 import lombok.RequiredArgsConstructor;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
@@ -15,8 +14,7 @@ public class StopCoverageScheduler {
 
   private final OpenOrderReconciler openOrderReconciler;
 
-  @Scheduled(initialDelayString = "${application.params.stopCheckInitialDelay:30000}",
-      fixedDelayString = "${application.params.stopCheckDelay:60000}")
+  /** Run by {@link com.quant.finance.execution.config.ParamSchedulingConfig}. */
   public void checkStops() {
     openOrderReconciler.refresh();
   }
