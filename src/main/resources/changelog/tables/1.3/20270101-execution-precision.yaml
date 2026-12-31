@@ -1,0 +1,26 @@
+databaseChangeLog:
+    -   changeSet:
+            id: 20270101-execution-precision
+            author: Tarlan Abasov
+            comment: >
+                Keep fills as IB reports them: commission (1.0003, 0.000024), price (sub-penny fills such as 7.765),
+                realized P&L and total amount get 6 decimals instead of 2. Rounding each fill's commission to cents
+                made trade and day reports differ from IB's realized P&L by a few cents. Existing rows keep their
+                rounded values.
+            changes:
+                -   modifyDataType:
+                        tableName: execution
+                        columnName: price
+                        newDataType: NUMERIC(19,6)
+                -   modifyDataType:
+                        tableName: execution
+                        columnName: commission
+                        newDataType: NUMERIC(19,6)
+                -   modifyDataType:
+                        tableName: execution
+                        columnName: total_amount
+                        newDataType: NUMERIC(19,6)
+                -   modifyDataType:
+                        tableName: execution
+                        columnName: realized_pnl
+                        newDataType: NUMERIC(19,6)
