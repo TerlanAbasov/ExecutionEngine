@@ -9,7 +9,6 @@ import com.quant.finance.execution.service.AlertService;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -19,7 +18,7 @@ public class AlertScheduler {
   private final AlertRepository alertRepository;
   private final AlertService alertService;
 
-  @Scheduled(fixedDelayString = "${application.params.alertProcessorFixedDelay}")
+  /** Run by {@link com.quant.finance.execution.config.ParamSchedulingConfig}. */
   public void processAlerts() {
     List<AlertEntity> alerts = alertRepository.findNextAlerts(of(0, 10));
 

@@ -109,9 +109,6 @@ public class ApplicationProperties {
     public static class Telegram {
       private String url;
       private String token;
-      private String chatId;
-      private String botUsername;
-      private boolean enabled;
     }
 
     @Setter
@@ -133,11 +130,7 @@ public class ApplicationProperties {
   @Setter
   @Getter
   public static class Params {
-    private Long pairTickerThreadSleep;
-    private Integer contractFutureTimeout;
     private Long startUpDelay;
-    private Long ibNotificationCooldown;
-    private Long reconnectTriggerDelay;
   }
 
 }

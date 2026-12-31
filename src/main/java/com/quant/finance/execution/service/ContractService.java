@@ -4,7 +4,6 @@ import com.ib.client.Contract;
 import com.ib.client.ContractDetails;
 import com.ib.client.Types;
 import com.quant.finance.execution.client.IBClient;
-import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.util.EngineUtil;
 import java.util.Map;
 import java.util.Objects;
@@ -20,16 +19,16 @@ import org.springframework.stereotype.Service;
 public class ContractService {
   private final IBClient ibClient;
   private final NotificationService notificationService;
-  private final ApplicationProperties properties;
+  private final AppParamService params;
 
   private final Map<Integer, CompletableFuture<ContractDetails>> contractMap =
       new ConcurrentHashMap<>();
 
   public ContractService(@Lazy IBClient ibClient, NotificationService notificationService,
-                         ApplicationProperties properties) {
+                         AppParamService params) {
     this.ibClient = ibClient;
     this.notificationService = notificationService;
-    this.properties = properties;
+    this.params = params;
   }
 
   public CompletableFuture<ContractDetails> requestContract(String symbol, String assetClass) {
@@ -45,8 +44,8 @@ public class ContractService {
         requestId);
     ibClient.getEClientSocket().reqContractDetails(requestId, contract);
 
-    return contractFuture.orTimeout(properties.getParams().getContractFutureTimeout(),
-        TimeUnit.SECONDS);
+    return contractFuture.orTimeout(params.duration(com.quant.finance.execution.config.ExecutionParam.IB_CONTRACT_DETAILS_TIMEOUT).toMillis(),
+        TimeUnit.MILLISECONDS);
   }
 
   public void onContractDetails(int requestId, ContractDetails contractDetails) {

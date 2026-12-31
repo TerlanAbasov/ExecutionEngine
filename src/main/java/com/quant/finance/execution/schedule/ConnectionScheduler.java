@@ -4,7 +4,6 @@ import com.quant.finance.execution.client.IBClient;
 import com.quant.finance.execution.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -14,7 +13,7 @@ public class ConnectionScheduler {
   private final IBClient ibClient;
   private final NotificationService notificationService;
 
-  @Scheduled(fixedDelayString = "${application.params.twsConnectionCheckerFixedDelay}")
+  /** Run by {@link com.quant.finance.execution.config.ParamSchedulingConfig}. */
   public void checkConnectivity() {
     try {
       Thread.sleep(10000);

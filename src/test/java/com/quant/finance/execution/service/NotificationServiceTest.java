@@ -1,12 +1,13 @@
 package com.quant.finance.execution.service;
 
+import java.util.Map;
+import com.quant.finance.execution.config.ExecutionParam;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.quant.finance.execution.config.ApplicationProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -21,10 +22,9 @@ class NotificationServiceTest {
 
   @BeforeEach
   void setUp() {
-    ApplicationProperties properties = new ApplicationProperties();
-    properties.getClient().getTelegram().setEnabled(true);
-    properties.getClient().getTelegram().setChatId("42");
-    notifications = new NotificationService(telegram, properties);
+    notifications = new NotificationService(telegram, TestParams.with(Map.of(
+        ExecutionParam.TELEGRAM_ENABLED, "true",
+        ExecutionParam.TELEGRAM_CHAT_ID, "42")));
   }
 
   private SendMessage sent() throws Exception {

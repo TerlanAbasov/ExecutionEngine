@@ -3,7 +3,6 @@ package com.quant.finance.execution.schedule;
 import com.quant.finance.execution.client.IBClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -13,7 +12,7 @@ public class PositionScheduler {
 
   private final IBClient ibClient;
 
-  @Scheduled(fixedDelayString = "${application.params.positionSyncronizerDelay}")
+  /** Run by {@link com.quant.finance.execution.config.ParamSchedulingConfig}. */
   public void syncronizePositions() {
     try {
       if (ibClient.isConnected()) {

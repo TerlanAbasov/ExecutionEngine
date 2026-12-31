@@ -21,7 +21,6 @@ import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
@@ -69,8 +68,7 @@ public class StopTrailer {
     this.positionService = positionService;
   }
 
-  @Scheduled(initialDelayString = "${application.params.stopTrailInitialDelay:45000}",
-      fixedDelayString = "${application.params.stopTrailDelay:15000}")
+  /** Run by {@link com.quant.finance.execution.config.ParamSchedulingConfig}. */
   public void scheduled() {
     try {
       run();

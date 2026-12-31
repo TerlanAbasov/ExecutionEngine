@@ -1,5 +1,7 @@
 package com.quant.finance.execution.service;
 
+import java.util.Map;
+import com.quant.finance.execution.config.ExecutionParam;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -8,7 +10,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.quant.finance.execution.command.CommandDispatcher;
-import com.quant.finance.execution.config.ApplicationProperties;
 import com.quant.finance.execution.dto.CommandResult;
 import com.quant.finance.execution.dto.TradeCommandDto;
 import com.quant.finance.execution.enums.BotCommand;
@@ -29,8 +30,8 @@ class EngineControlMenuTest {
 
   private final TelegramClient telegram = mock(TelegramClient.class);
   private final CommandDispatcher dispatcher = mock(CommandDispatcher.class);
-  private final ApplicationProperties properties = new ApplicationProperties();
-  private final EngineControlMenu menu = new EngineControlMenu(telegram, dispatcher, properties);
+  private final EngineControlMenu menu = new EngineControlMenu(telegram, dispatcher,
+      TestParams.with(Map.of(ExecutionParam.TELEGRAM_ENABLED, "true")));
 
   @Test
   void anActionAsksFirstAndRunsNothing() throws Exception {
@@ -101,7 +102,6 @@ class EngineControlMenuTest {
 
   @Test
   void addsStartMenuAndControlToTheCommandMenuAndKeepsTheRest() throws Exception {
-    properties.getClient().getTelegram().setEnabled(true);
     when(telegram.execute(any(GetMyCommands.class)))
         .thenReturn(new ArrayList<>(List.of(new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("positions", "Open positions"))));
 
@@ -114,7 +114,6 @@ class EngineControlMenuTest {
 
   @Test
   void movesStartAndMenuToTheTopKeepingTheirDescriptions() throws Exception {
-    properties.getClient().getTelegram().setEnabled(true);
     when(telegram.execute(any(GetMyCommands.class)))
         .thenReturn(new ArrayList<>(List.of(
             new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("positions", "Open positions"),
@@ -136,7 +135,6 @@ class EngineControlMenuTest {
 
   @Test
   void leavesTheMenuAloneWhenAllAreAlreadyThere() throws Exception {
-    properties.getClient().getTelegram().setEnabled(true);
     when(telegram.execute(any(GetMyCommands.class)))
         .thenReturn(new ArrayList<>(List.of(
             new org.telegram.telegrambots.meta.api.objects.commands.BotCommand("start", "Start"),

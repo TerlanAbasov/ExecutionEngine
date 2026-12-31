@@ -8,7 +8,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -37,7 +36,7 @@ public class StreamService {
     return emitter;
   }
 
-  @Scheduled(fixedDelayString = "${application.params.streamSnapshotDelay:5000}")
+  /** Run by {@link com.quant.finance.execution.config.ParamSchedulingConfig}. */
   public void broadcastSnapshot() {
     if (!emitters.isEmpty()) {
       broadcast("snapshot", snapshot());

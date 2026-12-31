@@ -26,6 +26,7 @@ import org.telegram.telegrambots.meta.generics.TelegramClient;
 public class TelegramBotHandler
     implements SpringLongPollingBot, LongPollingSingleThreadUpdateConsumer {
   private final ApplicationProperties properties;
+  private final AppParamService params;
   private final CommandParser commandParser;
   private final CommandDispatcher commandDispatcher;
   private final TelegramClient telegramClient;
@@ -70,7 +71,7 @@ public class TelegramBotHandler
     String text = update.getMessage().getText();
     log.info("\uD83D\uDCE9 '{}' command text received from chatId={}", text, chatId);
 
-    String allowedChatId = properties.getClient().getTelegram().getChatId();
+    String allowedChatId = params.string(com.quant.finance.execution.config.ExecutionParam.TELEGRAM_CHAT_ID);
     if (allowedChatId == null || !allowedChatId.equals(String.valueOf(chatId))) {
       log.warn("AUDIT user=telegram:{} refused: not the configured chat. text='{}'", chatId, text);
       return;
@@ -145,7 +146,7 @@ public class TelegramBotHandler
       return;
     }
     Long chatId = callback.getMessage().getChatId();
-    String allowedChatId = properties.getClient().getTelegram().getChatId();
+    String allowedChatId = params.string(com.quant.finance.execution.config.ExecutionParam.TELEGRAM_CHAT_ID);
     String user = "telegram:" + (callback.getFrom() == null ? chatId : callback.getFrom().getId());
     if (allowedChatId == null || !allowedChatId.equals(String.valueOf(chatId))) {
       log.warn("AUDIT user={} refused: button pressed outside the configured chat {}", user, chatId);
