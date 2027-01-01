@@ -10,11 +10,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalTime;
-import java.time.ZonedDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -36,6 +33,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
@@ -70,8 +68,6 @@ public class LiveBarFeed {
   static final String STALE = "stale";
   static final String RESET = "reset";
 
-  private static final LocalTime REGULAR_OPEN = LocalTime.of(9, 30);
-  private static final LocalTime REGULAR_CLOSE = LocalTime.of(16, 0);
   private static final Duration HEARTBEAT = Duration.ofSeconds(15);
   private static final Duration STALE_ALERT_EVERY = Duration.ofMinutes(30);
 
@@ -134,6 +130,9 @@ public class LiveBarFeed {
   private ScheduledExecutorService ticker;
   private ScheduledExecutorService reconciler;
   private ExecutorService ownPublisher;
+  @Lazy
+  @Autowired(required = false)
+  private MarketHoursService marketHours;
 
   @Autowired
   public LiveBarFeed(IbMarketDataService marketData, NotificationService notifications,
@@ -551,12 +550,12 @@ public class LiveBarFeed {
     return live.stream().map(s -> s.key).sorted(Comparator.comparing(Key::toString)).toList();
   }
 
-  public static boolean isRegularHours(Instant now) {
-    ZonedDateTime newYork = now.atZone(IbMarketDataService.NEW_YORK);
-    DayOfWeek day = newYork.getDayOfWeek();
-    LocalTime time = newYork.toLocalTime();
-    return day != DayOfWeek.SATURDAY && day != DayOfWeek.SUNDAY
-        && !time.isBefore(REGULAR_OPEN) && time.isBefore(REGULAR_CLOSE);
+  /**
+   * Whether the regular session is open, from IB's calendar (holidays and early closes included); Monday to Friday
+   * 09:30–16:00 New York while that calendar isn't known.
+   */
+  public boolean isRegularHours(Instant now) {
+    return marketHours != null ? marketHours.regularSessionOpen(now) : MarketHoursService.weekdayRegularHours(now);
   }
 
   private void retryLater(Key key, String error, Instant now) {

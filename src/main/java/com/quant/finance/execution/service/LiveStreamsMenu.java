@@ -3,6 +3,7 @@ package com.quant.finance.execution.service;
 import com.quant.finance.execution.dto.api.MarketSubscriptionsDto;
 import com.quant.finance.execution.marketdata.BarSize;
 import com.quant.finance.execution.marketdata.LiveBarFeed;
+import com.quant.finance.execution.marketdata.MarketHoursService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -66,9 +67,9 @@ public class LiveStreamsMenu {
     try {
       telegramClient.execute(SendMessage.builder()
           .chatId(chatId)
-          .text(listText(subscriptions, clock.instant()))
+          .text(listText(subscriptions, clock.instant(), feed.isRegularHours(clock.instant())))
           .parseMode(ParseMode.HTML)
-          .replyMarkup(listButtons(subscriptions, clock.instant()))
+          .replyMarkup(listButtons(subscriptions, clock.instant(), feed.isRegularHours(clock.instant())))
           .build());
     } catch (TelegramApiException e) {
       log.error("Telegram: could not send the live streams", e);
@@ -87,7 +88,8 @@ public class LiveStreamsMenu {
     Instant now = clock.instant();
     if (LIST.equals(data)) {
       MarketSubscriptionsDto subscriptions = feed.subscriptions();
-      edit(chatId, messageId, listText(subscriptions, now), listButtons(subscriptions, now));
+      boolean regular = feed.isRegularHours(now);
+      edit(chatId, messageId, listText(subscriptions, now, regular), listButtons(subscriptions, now, regular));
     } else if (data.startsWith(ASK)) {
       String[] parts = data.substring(ASK.length()).split(":");
       if (parts.length == 2) {
@@ -121,16 +123,21 @@ public class LiveStreamsMenu {
     }
   }
 
-  static boolean looksStuck(MarketSubscriptionsDto.Stream stream, Instant now) {
+  /** Not streaming, never updated, or quiet for a while in regular hours ({@code regular}: IB's calendar). */
+  static boolean looksStuck(MarketSubscriptionsDto.Stream stream, Instant now, boolean regular) {
     return !"STREAMING".equals(stream.state())
         || stream.lastUpdateAt() == null
-        || (LiveBarFeed.isRegularHours(now) && stream.lastUpdateAt().plus(QUIET).isBefore(now));
+        || (regular && stream.lastUpdateAt().plus(QUIET).isBefore(now));
   }
 
   static String listText(MarketSubscriptionsDto subscriptions, Instant now) {
+    return listText(subscriptions, now, MarketHoursService.weekdayRegularHours(now));
+  }
+
+  static String listText(MarketSubscriptionsDto subscriptions, Instant now, boolean regular) {
     List<MarketSubscriptionsDto.Stream> streams = subscriptions.streams();
     long streaming = streams.stream().filter(s -> "STREAMING".equals(s.state())).count();
-    long stuck = streams.stream().filter(s -> looksStuck(s, now)).count();
+    long stuck = streams.stream().filter(s -> looksStuck(s, now, regular)).count();
     StringBuilder out = new StringBuilder("📡 <b>Live streams</b>\n")
         .append(streaming).append('/').append(streams.size()).append(" streaming · max ")
         .append(subscriptions.maxStreams()).append(" · ")
@@ -145,10 +152,10 @@ public class LiveStreamsMenu {
     }
     out.append('\n');
     streams.stream()
-        .sorted((a, b) -> Boolean.compare(looksStuck(b, now), looksStuck(a, now)))
+        .sorted((a, b) -> Boolean.compare(looksStuck(b, now, regular), looksStuck(a, now, regular)))
         .limit(MAX_LISTED)
         .forEach(s -> {
-          out.append(looksStuck(s, now) ? "🔴 " : "🟢 ").append("<b>").append(esc(s.symbol())).append("</b> ")
+          out.append(looksStuck(s, now, regular) ? "🔴 " : "🟢 ").append("<b>").append(esc(s.symbol())).append("</b> ")
               .append(esc(s.timeframe())).append(" · ").append(esc(s.state()));
           if (s.lastUpdateAt() != null) {
             out.append(" · update ").append(ago(s.lastUpdateAt(), now));
@@ -164,11 +171,11 @@ public class LiveStreamsMenu {
     return out.toString();
   }
 
-  static InlineKeyboardMarkup listButtons(MarketSubscriptionsDto subscriptions, Instant now) {
+  static InlineKeyboardMarkup listButtons(MarketSubscriptionsDto subscriptions, Instant now, boolean regular) {
     List<InlineKeyboardRow> rows = new ArrayList<>();
     InlineKeyboardRow row = new InlineKeyboardRow();
     for (MarketSubscriptionsDto.Stream stream : subscriptions.streams().stream()
-        .filter(s -> looksStuck(s, now)).limit(MAX_BUTTONS).toList()) {
+        .filter(s -> looksStuck(s, now, regular)).limit(MAX_BUTTONS).toList()) {
       row.add(TelegramMenu.button("🔄 " + stream.symbol() + " " + stream.timeframe(),
           ASK + stream.timeframe() + ":" + stream.symbol()));
       if (row.size() == 3) {

@@ -265,6 +265,20 @@ class LiveBarFeedTest {
   }
 
   @Test
+  void onAMarketHolidayNoUpdateIsNotBlamedOnTheSubscription() {
+    MarketHoursService hours = mock(MarketHoursService.class);
+    when(hours.regularSessionOpen(any())).thenReturn(false); // IB's calendar: closed (a weekday holiday)
+    org.springframework.test.util.ReflectionTestUtils.setField(feed, "marketHours", hours);
+    streaming(bar("2026-12-07T15:00:00Z", 100), "AAPL", "MSFT");
+
+    clock.advance(Duration.ofSeconds(config.getStaleAfterSeconds() + 1));
+    feed.tick();
+
+    verify(notifications, never()).notify(contains("real-time market data subscription"));
+    assertThat(feed.isRegularHours(clock.instant())).isFalse();
+  }
+
+  @Test
   void quietStreamsAreNotBlamedOutsideRegularHours() {
     clock.set(Instant.parse("2026-12-07T22:00:00Z")); // 17:00 New York
     streaming(bar("2026-12-07T21:59:00Z", 100), "AAPL", "MSFT");
@@ -313,10 +327,10 @@ class LiveBarFeedTest {
 
   @Test
   void regularHoursAreWeekdaysFromNineThirtyToFourInNewYork() {
-    assertThat(LiveBarFeed.isRegularHours(Instant.parse("2026-12-07T14:30:00Z"))).isTrue();
-    assertThat(LiveBarFeed.isRegularHours(Instant.parse("2026-12-07T14:29:59Z"))).isFalse();
-    assertThat(LiveBarFeed.isRegularHours(Instant.parse("2026-12-07T21:00:00Z"))).isFalse();
-    assertThat(LiveBarFeed.isRegularHours(Instant.parse("2026-12-05T15:00:00Z"))).isFalse(); // Saturday
+    assertThat(MarketHoursService.weekdayRegularHours(Instant.parse("2026-12-07T14:30:00Z"))).isTrue();
+    assertThat(MarketHoursService.weekdayRegularHours(Instant.parse("2026-12-07T14:29:59Z"))).isFalse();
+    assertThat(MarketHoursService.weekdayRegularHours(Instant.parse("2026-12-07T21:00:00Z"))).isFalse();
+    assertThat(MarketHoursService.weekdayRegularHours(Instant.parse("2026-12-05T15:00:00Z"))).isFalse(); // Saturday
   }
 
   /** A clock the test moves. */
