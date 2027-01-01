@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import com.quant.finance.execution.dto.api.MarketSubscriptionsDto;
 import com.quant.finance.execution.marketdata.BarSize;
 import com.quant.finance.execution.marketdata.LiveBarFeed;
+import com.quant.finance.execution.marketdata.MarketHoursService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -48,7 +49,7 @@ class LiveStreamsMenuTest {
 
     assertThat(text).contains("2/3 streaming", "2 need attention", "no market data permissions");
     assertThat(text.indexOf("TSLA")).isLessThan(text.indexOf("AAPL"));
-    assertThat(data(LiveStreamsMenu.listButtons(subscriptions(), NOW))).containsExactly(
+    assertThat(data(LiveStreamsMenu.listButtons(subscriptions(), NOW, MarketHoursService.weekdayRegularHours(NOW)))).containsExactly(
         LiveStreamsMenu.ASK + "1Min:MSFT", LiveStreamsMenu.ASK + "1Min:TSLA", LiveStreamsMenu.LIST,
         TelegramMenu.HOME);
   }
